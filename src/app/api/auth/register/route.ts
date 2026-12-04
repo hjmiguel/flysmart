@@ -14,9 +14,10 @@ export async function POST(request: Request) {
   if (!quota.allowed) return jsonError("Tente novamente dentro de alguns instantes.", 429);
   const parsed = input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError("Dados de registo inválidos.");
-  const email = parsed.data.email.toLowerCase();
+  const { email: submittedEmail, password, ...profile } = parsed.data;
+  const email = submittedEmail.toLowerCase();
   if (await db.user.findUnique({ where: { email }, select: { id: true } })) return jsonError("Já existe uma conta com este email.", 409);
-  const user = await db.user.create({ data: { ...parsed.data, email, passwordHash: await hashPassword(parsed.data.password) } });
+  const user = await db.user.create({ data: { ...profile, email, passwordHash: await hashPassword(password) } });
   const session = await createSession(user.id, user.role);
   const jar = await cookies();
   jar.set(sessionCookieName, session.value, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", expires: session.expiresAt, path: "/" });
