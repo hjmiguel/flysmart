@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getSession, sessionCookieName } from "@/modules/auth/service";
 
 export const metadata = { title: "A minha conta" };
+export const instant = false;
 
 export default async function AccountPage() {
   const session = await getSession((await cookies()).get(sessionCookieName)?.value);
