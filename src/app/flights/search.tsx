@@ -1,58 +1,100 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- Duffel fornece logótipos em domínios de companhias variáveis. */
 
-import { FormEvent, useState } from "react";
+import { type FormEvent, useState } from "react";
 import Link from "next/link";
+import type { DuffelOffer } from "@/modules/flights/duffel";
 
-type Offer = { id: string; total_amount?: string; total_currency?: string; owner?: { name?: string; logo_symbol_url?: string }; slices?: Array<{ segments?: Array<{ departing_at?: string; arriving_at?: string; origin?: { iata_code?: string }; destination?: { iata_code?: string } }> }> };
-
-const today = new Date().toISOString().slice(0, 10);
+const field = "rounded-lg border border-slate-300 p-3";
+const label = "grid gap-1 text-sm font-medium";
 
 export function FlightSearch() {
-  const [origin, setOrigin] = useState("");
-  const [destination, setDestination] = useState("");
-  const [departDate, setDepartDate] = useState(today);
-  const [returnDate, setReturnDate] = useState("");
-  const [adults, setAdults] = useState(1);
-  const [offers, setOffers] = useState<Offer[]>([]);
+  const [departure, setDeparture] = useState("");
+  const [ages, setAges] = useState<number[]>([]);
+  const [results, setResults] = useState<{ offers: DuffelOffer[]; testMode: boolean } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault(); setError(""); setLoading(true);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setError("");
+    setResults(null);
+    setLoading(true);
     try {
-      const response = await fetch("/api/flights/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ origin, destination, departDate, returnDate: returnDate || undefined, adults, cabinClass: "economy" }) });
+      const response = await fetch("/api/flights/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          origin: form.get("origin"),
+          destination: form.get("destination"),
+          departDate: form.get("departDate"),
+          returnDate: form.get("returnDate") || undefined,
+          adults: Number(form.get("adults")),
+          ages,
+          cabinClass: form.get("cabinClass"),
+        }),
+      });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível pesquisar voos.");
-      setOffers(payload.data.offers ?? []);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Ocorreu um erro inesperado."); }
-    finally { setLoading(false); }
+      setResults(payload.data);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ocorreu um erro inesperado.");
+    } finally {
+      setLoading(false);
+    }
   }
 
-  return <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900 sm:px-8">
-    <div className="mx-auto max-w-6xl">
-      <header className="mb-8 flex items-center justify-between"><Link className="font-bold text-blue-700" href="/">FlySmart</Link><Link className="text-sm font-medium" href="/login">Entrar</Link></header>
-      <h1 className="text-3xl font-bold tracking-tight">Encontre o seu voo</h1><p className="mt-2 text-slate-600">Resultados em tempo real, fornecidos pelas companhias ligadas à Duffel.</p>
-      <form onSubmit={submit} className="mt-7 grid gap-3 rounded-2xl bg-white p-5 shadow-lg shadow-slate-200/70 md:grid-cols-6">
-        <Field label="Partida" value={origin} onChange={setOrigin} placeholder="LAD" />
-        <Field label="Chegada" value={destination} onChange={setDestination} placeholder="LIS" />
-        <label className="grid gap-1 text-sm font-medium">Partida<input required min={today} type="date" value={departDate} onChange={(e) => setDepartDate(e.target.value)} className="rounded-lg border border-slate-300 p-3" /></label>
-        <label className="grid gap-1 text-sm font-medium">Regresso<input min={departDate} type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} className="rounded-lg border border-slate-300 p-3" /></label>
-        <label className="grid gap-1 text-sm font-medium">Viajantes<select value={adults} onChange={(e) => setAdults(Number(e.target.value))} className="rounded-lg border border-slate-300 p-3">{[1,2,3,4,5,6,7,8,9].map((number) => <option key={number} value={number}>{number} adulto{number > 1 ? "s" : ""}</option>)}</select></label>
-        <button disabled={loading} className="mt-auto rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white disabled:opacity-60">{loading ? "A pesquisar…" : "Pesquisar"}</button>
-      </form>
-      {error && <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
-      {offers.length > 0 && <section className="mt-8"><h2 className="text-xl font-bold">{offers.length} opções encontradas</h2><div className="mt-4 grid gap-4">{offers.map((offer) => <OfferCard key={offer.id} offer={offer} />)}</div></section>}
-    </div>
-  </main>;
+  return (
+    <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900 sm:px-8">
+      <div className="mx-auto max-w-6xl">
+        <header className="mb-8 flex items-center justify-between">
+          <Link className="font-bold text-blue-700" href="/">FlySmart</Link>
+          <Link className="text-sm font-medium" href="/account">Minha conta</Link>
+        </header>
+        <h1 className="text-3xl font-bold tracking-tight">Encontre o seu voo</h1>
+        <form onSubmit={submit} className="mt-7 grid gap-4 rounded-2xl bg-white p-5 shadow-lg shadow-slate-200/70 sm:grid-cols-2 lg:grid-cols-4">
+          <label className={label}>Aeroporto de partida<input name="origin" required placeholder="LAD" pattern="[A-Za-z]{3}" maxLength={3} className={`${field} uppercase`} /></label>
+          <label className={label}>Aeroporto de chegada<input name="destination" required placeholder="LIS" pattern="[A-Za-z]{3}" maxLength={3} className={`${field} uppercase`} /></label>
+          <label className={label}>Data de partida<input name="departDate" required type="date" value={departure} onChange={(event) => setDeparture(event.target.value)} className={field} /></label>
+          <label className={label}>Regresso (opcional)<input name="returnDate" min={departure} type="date" className={field} /></label>
+          <label className={label}>Adultos<select name="adults" defaultValue="1" className={field}>{Array.from({ length: 9 }, (_, i) => i + 1).map((n) => <option key={n}>{n}</option>)}</select></label>
+          <label className={label}>Menores de 18 anos<select value={ages.length} className={field} onChange={(event) => setAges(Array.from({ length: Number(event.target.value) }, (_, i) => ages[i] ?? 5))}>{Array.from({ length: 9 }, (_, i) => <option key={i}>{i}</option>)}</select></label>
+          <label className={label}>Classe<select name="cabinClass" className={field} defaultValue="economy"><option value="economy">Económica</option><option value="premium_economy">Económica premium</option><option value="business">Executiva</option><option value="first">Primeira classe</option></select></label>
+          {ages.map((age, i) => <label className={label} key={i}>Idade no último voo · menor {i + 1}<select className={field} value={age} onChange={(event) => setAges(ages.map((current, index) => index === i ? Number(event.target.value) : current))}>{Array.from({ length: 18 }, (_, value) => <option key={value}>{value}</option>)}</select></label>)}
+          <button disabled={loading} className="mt-auto rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white disabled:opacity-60">{loading ? "A pesquisar…" : "Pesquisar"}</button>
+        </form>
+        {error && <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
+        {results && (
+          <section className="mt-8" aria-live="polite">
+            <h2 className="text-xl font-bold">{results.offers.length ? `${results.offers.length} opções encontradas` : "Não foram encontrados voos para esta pesquisa."}</h2>
+            {results.testMode && <p className="mt-2 text-sm font-medium text-amber-800">Resultados do ambiente de teste da Duffel.</p>}
+            <div className="mt-4 grid gap-4">{results.offers.map((offer) => <OfferCard key={offer.id} offer={offer} />)}</div>
+          </section>
+        )}
+      </div>
+    </main>
+  );
 }
 
-function Field({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (value: string) => void; placeholder: string }) {
-  return <label className="grid gap-1 text-sm font-medium">{label}<input required value={value} onChange={(e) => onChange(e.target.value.toUpperCase().slice(0, 3))} placeholder={placeholder} maxLength={3} className="rounded-lg border border-slate-300 p-3 uppercase" /></label>;
-}
-
-function OfferCard({ offer }: { offer: Offer }) {
-  const first = offer.slices?.[0]?.segments?.[0];
-  const last = offer.slices?.[0]?.segments?.at(-1);
-  return <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"><div><p className="font-semibold">{offer.owner?.name ?? "Companhia aérea"}</p><p className="mt-2 text-sm text-slate-600">{first?.origin?.iata_code ?? "—"} → {last?.destination?.iata_code ?? "—"} · {first?.departing_at ? new Date(first.departing_at).toLocaleString("pt-PT") : "Horário a confirmar"}</p></div><div className="flex items-center gap-4">{offer.owner?.logo_symbol_url && <img src={offer.owner.logo_symbol_url} alt="" className="size-9 object-contain" />}<p className="text-xl font-bold">{offer.total_amount} {offer.total_currency}</p><a href={`/flights/booking?offer=${encodeURIComponent(offer.id)}`} className="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Selecionar</a></div></div></article>;
+function OfferCard({ offer }: { offer: DuffelOffer }) {
+  return (
+    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <p className="font-semibold">{offer.owner?.name ?? "Companhia aérea"}</p>
+          {offer.slices?.map(({ segments }, i) => {
+            const first = segments[0];
+            const last = segments.at(-1);
+            if (!first || !last) return null;
+            return <p key={i} className="mt-2 text-sm text-slate-600">{first.origin.iata_code} → {last.destination.iata_code} · {first.departing_at.replace("T", " ").slice(0, 16)} · {segments.length > 1 ? `${segments.length - 1} escala(s)` : "Directo"}</p>;
+          })}
+          <p className="mt-2 text-sm text-slate-600">{offer.payment_requirements?.requires_instant_payment === false ? "Aceita pré-reserva" : "Condições confirmadas na selecção"}</p>
+        </div>
+        <div className="flex items-center gap-4">
+          <p className="text-xl font-bold">{offer.total_amount} {offer.total_currency}</p>
+          <Link href={`/flights/booking?offer=${encodeURIComponent(offer.id)}`} className="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Seleccionar</Link>
+        </div>
+      </div>
+    </article>
+  );
 }
