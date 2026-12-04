@@ -1,10 +1,18 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { Suspense, type FormEvent, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useRouter } from "next/navigation";
 
 export default function BookingPage() {
+  return (
+    <Suspense fallback={<main className="p-8">A carregar os dados da reserva…</main>}>
+      <BookingForm />
+    </Suspense>
+  );
+}
+
+function BookingForm() {
   const offerId = useSearchParams().get("offer") ?? "";
   const router = useRouter();
   const [message, setMessage] = useState("");
