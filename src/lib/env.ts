@@ -10,6 +10,7 @@ const schema = z.object({
   WHATSAPP_PHONE_NUMBER_ID: z.string().min(1).optional(),
   WHATSAPP_VERIFY_TOKEN: z.string().min(16).optional(),
   PAYMENT_PROVIDER_WEBHOOK_SECRET: z.string().min(16).optional(),
+  CRON_SECRET: z.string().min(24).optional(),
   NEXT_PUBLIC_APP_URL: z.string().url().optional(),
 });
 
@@ -22,6 +23,7 @@ export const env = schema.parse({
   WHATSAPP_PHONE_NUMBER_ID: process.env.WHATSAPP_PHONE_NUMBER_ID,
   WHATSAPP_VERIFY_TOKEN: process.env.WHATSAPP_VERIFY_TOKEN,
   PAYMENT_PROVIDER_WEBHOOK_SECRET: process.env.PAYMENT_PROVIDER_WEBHOOK_SECRET,
+  CRON_SECRET: process.env.CRON_SECRET,
   NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
 });
 

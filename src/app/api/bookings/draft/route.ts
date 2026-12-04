@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import { getSession, sessionCookieName } from "@/modules/auth/service";
 import { getOffer } from "@/modules/flights/duffel";
+import { queueBookingMessage } from "@/modules/notifications/outbox";
 
 const traveler = z.object({ type: z.enum(["adult", "child", "infant_without_seat"]), firstName: z.string().trim().min(2).max(100), lastName: z.string().trim().min(2).max(100), birthDate: z.string().date(), nationality: z.string().trim().toUpperCase().length(2) });
 const input = z.object({ offerId: z.string().min(1), contactEmail: z.string().email().max(191), contactPhone: z.string().trim().min(7).max(30), travelers: z.array(traveler).min(1).max(9) });
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
       travelers: { create: parsed.data.travelers.map((item) => ({ ...item, birthDate: new Date(`${item.birthDate}T00:00:00.000Z`) })) },
     } });
     await db.auditLog.create({ data: { userId: session.userId, action: "BOOKING_DRAFT_CREATED", entity: "Booking", entityId: booking.id } });
+    await queueBookingMessage({ email: booking.contactEmail, phone: booking.contactPhone, reference: booking.reference });
     return jsonOk({ id: booking.id, reference: booking.reference, status: booking.status }, 201);
   } catch (error) {
     console.error("booking-draft", error instanceof Error ? error.message : "unknown");
