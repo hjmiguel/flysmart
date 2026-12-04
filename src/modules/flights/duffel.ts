@@ -3,40 +3,132 @@ import { env } from "@/lib/env";
 
 const API = "https://api.duffel.com";
 
-export type FlightSearchInput = { origin: string; destination: string; departDate: string; returnDate?: string; adults: number; cabinClass: "economy" | "premium_economy" | "business" | "first" };
+export type FlightSearchInput = {
+  origin: string;
+  destination: string;
+  departDate: string;
+  returnDate?: string;
+  adults: number;
+  ages: number[];
+  cabinClass: "economy" | "premium_economy" | "business" | "first";
+};
 
-function headers() {
-  if (!env.DUFFEL_ACCESS_TOKEN) throw new Error("Duffel ainda não foi configurado.");
-  return { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${env.DUFFEL_ACCESS_TOKEN}`, "Duffel-Version": "v2" };
-}
+type Place = { iata_code: string; name: string };
+type Carrier = { name: string; iata_code?: string; logo_symbol_url?: string };
+export type FlightSlice = {
+  segments: {
+    origin: Place;
+    destination: Place;
+    departing_at: string;
+    arriving_at: string;
+    operating_carrier?: Carrier;
+    marketing_carrier?: Carrier;
+    marketing_carrier_flight_number?: string;
+  }[];
+};
 
-async function duffel<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}${path}`, { ...init, headers: { ...headers(), ...init?.headers }, cache: "no-store" });
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Duffel respondeu ${response.status}: ${body.slice(0, 300)}`);
+export type DuffelOffer = {
+  id: string;
+  total_amount: string;
+  total_currency: string;
+  expires_at: string;
+  live_mode: boolean;
+  owner: Carrier;
+  slices: FlightSlice[];
+  passengers: { id: string; age?: number | null; type?: string }[];
+  payment_requirements?: { requires_instant_payment: boolean };
+  passenger_identity_documents_required?: boolean;
+};
+
+export type DuffelOrder = {
+  id: string;
+  booking_reference: string;
+  live_mode: boolean;
+  total_amount: string;
+  total_currency: string;
+  cancelled_at?: string | null;
+  documents?: { document_type: string }[];
+  payment_status?: {
+    awaiting_payment: boolean;
+    payment_required_by?: string | null;
+    price_guarantee_expires_at?: string | null;
+  };
+  slices: FlightSlice[];
+};
+
+export type OrderPassenger = {
+  id: string;
+  given_name: string;
+  family_name: string;
+  born_on: string;
+  title: string;
+  gender: string;
+  email: string;
+  phone_number: string;
+  infant_passenger_id?: string;
+};
+
+export class DuffelError extends Error {
+  constructor(readonly status: number) {
+    super(`Duffel respondeu com HTTP ${status}.`);
   }
-  return response.json() as Promise<T>;
 }
 
-export async function searchAirports(query: string) {
-  return duffel<{ data: Array<{ id: string; iata_code: string; name: string; city_name?: string; iata_city_code?: string; country_name?: string }> }>(`/air/airports?query=${encodeURIComponent(query)}`);
+async function duffel<T>(path: string, init?: RequestInit): Promise<{ data: T }> {
+  if (!env.DUFFEL_ACCESS_TOKEN) throw new Error("Duffel ainda não foi configurado.");
+  const response = await fetch(`${API}${path}`, {
+    ...init,
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${env.DUFFEL_ACCESS_TOKEN}`,
+      "Duffel-Version": "v2",
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!response.ok) throw new DuffelError(response.status);
+  return await response.json() as { data: T };
+}
+
+export function searchAirports(query: string) {
+  return duffel<Array<{ id: string; iata_code: string; name: string; city_name?: string; iata_city_code?: string; country_name?: string }>>(
+    `/places/suggestions?query=${encodeURIComponent(query)}`,
+  );
 }
 
 export async function createOfferRequest(input: FlightSearchInput) {
   const slices = [{ origin: input.origin, destination: input.destination, departure_date: input.departDate }];
   if (input.returnDate) slices.push({ origin: input.destination, destination: input.origin, departure_date: input.returnDate });
-  return duffel<{ data: { id: string; offers: unknown[]; expires_at?: string } }>("/air/offer_requests", {
+  const passengers = [
+    ...Array.from({ length: input.adults }, () => ({ type: "adult" })),
+    ...input.ages.map((age) => ({ age })),
+  ];
+  const request = await duffel<{ id: string; live_mode: boolean; passengers: { id: string }[] }>("/air/offer_requests?return_offers=false&supplier_timeout=15000", {
     method: "POST",
-    body: JSON.stringify({ data: {
-      slices,
-      passengers: Array.from({ length: input.adults }, () => ({ type: "adult" })),
-      cabin_class: input.cabinClass,
-      return_offers: false,
-    } }),
+    body: JSON.stringify({ data: { slices, passengers, cabin_class: input.cabinClass } }),
   });
+  const query = new URLSearchParams({ offer_request_id: request.data.id, sort: "total_amount", limit: "50" });
+  const offers = await duffel<DuffelOffer[]>(`/air/offers?${query}`);
+  return { ...request.data, offers: offers.data };
 }
 
 export async function getOffer(offerId: string) {
-  return duffel<{ data: unknown }>(`/air/offers/${encodeURIComponent(offerId)}`);
+  return (await duffel<DuffelOffer>(`/air/offers/${encodeURIComponent(offerId)}`)).data;
+}
+
+export async function createHold(offerId: string, passengers: OrderPassenger[], reference: string) {
+  return (await duffel<DuffelOrder>("/air/orders", {
+    method: "POST",
+    body: JSON.stringify({ data: {
+      type: "hold",
+      selected_offers: [offerId],
+      passengers,
+      metadata: { flysmart_reference: reference },
+    } }),
+  })).data;
+}
+
+export async function getOrder(orderId: string) {
+  return (await duffel<DuffelOrder>(`/air/orders/${encodeURIComponent(orderId)}`)).data;
 }
