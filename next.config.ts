@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
       { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
     ] }];
   },
+  experimental: {
+    turbopackPluginRuntimeStrategy: "workerThreads",
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
