@@ -1,10 +1,21 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { getSession, sessionCookieName } from "@/modules/auth/service";
 
-export default async function BookingDetail({ params }: { params: Promise<{ id: string }> }) {
+type BookingPageProps = { params: Promise<{ id: string }> };
+
+export default function BookingPage({ params }: BookingPageProps) {
+  return (
+    <Suspense fallback={<main className="p-8">A carregar a reserva…</main>}>
+      <BookingDetail params={params} />
+    </Suspense>
+  );
+}
+
+async function BookingDetail({ params }: BookingPageProps) {
   const session = await getSession((await cookies()).get(sessionCookieName)?.value);
   if (!session) redirect("/login");
   const { id } = await params;
