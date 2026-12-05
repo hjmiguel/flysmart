@@ -1,4 +1,3 @@
-import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
@@ -25,8 +24,11 @@ export type ProxyPayPayment = {
 };
 
 export class ProxyPayError extends Error {
-  constructor(readonly status: number) {
+  readonly status: number;
+
+  constructor(status: number) {
     super(`A ProxyPay respondeu com HTTP ${status}.`);
+    this.status = status;
   }
 }
 
