@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import { getSession, sessionCookieName } from "@/modules/auth/service";
 import { createHold, DuffelError, getOffer, type OrderPassenger } from "@/modules/flights/duffel";
-import { ageMatchesSearch } from "@/modules/bookings/validation.mjs";
+import { ageMatchesSearch, canHoldOffer, passportForHold } from "@/modules/bookings/validation.mjs";
 
 const offerId = z.string().regex(/^off_[a-zA-Z0-9]+$/).max(120);
 const phone = z.string().trim().regex(/^\+[1-9]\d{6,14}$/);
@@ -20,6 +20,11 @@ const traveler = z.object({
   gender: z.enum(["m", "f"]),
   email,
   phone,
+  passport: z.object({
+    number: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,30}$/),
+    issuingCountry: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/),
+    expiresOn: z.iso.date(),
+  }).optional(),
 });
 const input = z.object({
   offerId,
@@ -74,7 +79,15 @@ export async function GET(request: Request) {
       currency: offer.total_currency,
       expiresAt: offer.expires_at,
       testMode: offer.live_mode === false,
-      canHold: offer.payment_requirements?.requires_instant_payment === false && !offer.passenger_identity_documents_required,
+      canHold: canHoldOffer(offer),
+      carrierName: offer.owner?.name,
+      slices: offer.slices,
+      conditions: offer.conditions,
+      baseAmount: offer.base_amount,
+      baseCurrency: offer.base_currency,
+      taxAmount: offer.tax_amount,
+      taxCurrency: offer.tax_currency,
+      lastTravelDate: (stored.search.returnDate ?? stored.search.departDate).toISOString().slice(0, 10),
       requiresDocuments: Boolean(offer.passenger_identity_documents_required),
       ages: searchPassengers(stored.search.passengers).map(({ age }) => age),
     });
@@ -87,7 +100,7 @@ export async function POST(request: Request) {
   const customer = await session();
   if (!customer) return jsonError("Inicie sessão para continuar a reserva.", 401);
   const parsed = input.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return jsonError("Verifique os dados dos viajantes e os telefones no formato internacional.");
+  if (!parsed.success) return jsonError("Verifique os dados de contacto, dos viajantes e dos passaportes solicitados.");
   const data = parsed.data;
   const stored = await db.flightOffer.findUnique({ where: { providerRef: data.offerId }, include: { search: true } });
   if (!stored) return jsonError("Oferta indisponível. Faça uma nova pesquisa.", 410);
@@ -106,7 +119,7 @@ export async function POST(request: Request) {
   if (offer.total_amount !== data.amount || offer.total_currency !== data.currency) {
     return jsonError("O preço mudou. Reveja o novo total antes de confirmar.", 409);
   }
-  if (offer.payment_requirements?.requires_instant_payment !== false || offer.passenger_identity_documents_required) {
+  if (!canHoldOffer(offer)) {
     return jsonError("Esta tarifa não pode ser pré-reservada online. Escolha outra opção.", 422);
   }
 
@@ -123,6 +136,13 @@ export async function POST(request: Request) {
     return jsonError("As datas de nascimento devem corresponder às idades na data do último voo.", 422);
   }
 
+  const passports = data.travelers.map(({ passport }) =>
+    passportForHold(Boolean(offer.passenger_identity_documents_required), passport, lastTravelDate),
+  );
+  if (offer.passenger_identity_documents_required && passports.some((passport) => !passport)) {
+    return jsonError("Indique um passaporte válido na data do último voo para cada viajante.", 422);
+  }
+
   const infants = ids.filter((_, i) => ages[i] !== null && ages[i]! < 2);
   const passengers: OrderPassenger[] = data.travelers.map((item, i) => ({
     id: ids[i]!,
@@ -134,6 +154,7 @@ export async function POST(request: Request) {
     email: item.email,
     phone_number: item.phone,
     infant_passenger_id: ages[i] === null ? infants.shift() : undefined,
+    identity_documents: passports[i] ? [passports[i]!] : undefined,
   }));
 
   // The unique reference claims this request before contacting the airline.
