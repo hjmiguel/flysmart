@@ -14,6 +14,29 @@ export function FareConditions({ conditions }: Pick<DuffelOffer, "conditions">) 
   </dl>;
 }
 
+export function includedBags(slice: DuffelOffer["slices"][number], travelerCount: number, type: "carry_on" | "checked") {
+  if (!travelerCount || !slice.segments.length) return { minimum: 0, varies: false };
+  const counts = slice.segments.flatMap(({ passengers }) => Array.from({ length: travelerCount }, (_, index) =>
+    passengers?.[index]?.baggages?.find((bag) => bag.type === type)?.quantity ?? 0,
+  ));
+  return { minimum: Math.min(...counts), varies: counts.some((count) => count !== counts[0]) };
+}
+
+export function BaggageLine({ slice, travelerCount }: { slice: DuffelOffer["slices"][number]; travelerCount: number }) {
+  const hand = includedBags(slice, travelerCount, "carry_on");
+  const checked = includedBags(slice, travelerCount, "checked");
+  if (!hand.minimum && !checked.minimum && !hand.varies && !checked.varies) {
+    return <p className="text-xs text-slate-600">Bagagem incluída por confirmar</p>;
+  }
+
+  function allowance(bags: ReturnType<typeof includedBags>, name: string) {
+    if (bags.minimum) return `${bags.varies ? "Pelo menos " : ""}${bags.minimum} ${name} por viajante`;
+    return bags.varies ? `${name} · consultar por voo e viajante` : `${name} · franquia não indicada`;
+  }
+
+  return <p className="text-xs text-slate-600">{allowance(hand, "de mão")} · {allowance(checked, "de porão")}</p>;
+}
+
 export function FlightItinerary({ slices }: Pick<DuffelOffer, "slices">) {
   const local = (date: string) => date.slice(0, 16).replace("T", " · ");
   return <div className="grid gap-4">
