@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useState } from "react";
 import Link from "next/link";
 import type { DuffelOffer } from "@/modules/flights/duffel";
 
@@ -17,16 +17,22 @@ export function FlightSearch() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const origin = String(form.get("origin") ?? "");
+    const destination = String(form.get("destination") ?? "");
     setError("");
     setResults(null);
+    if (!origin || !destination) {
+      setError("Seleccione uma sugestão de partida e chegada ou indique os códigos IATA.");
+      return;
+    }
     setLoading(true);
     try {
       const response = await fetch("/api/flights/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          origin: form.get("origin"),
-          destination: form.get("destination"),
+          origin,
+          destination,
           departDate: form.get("departDate"),
           returnDate: form.get("returnDate") || undefined,
           adults: Number(form.get("adults")),
@@ -53,8 +59,8 @@ export function FlightSearch() {
         </header>
         <h1 className="text-3xl font-bold tracking-tight">Encontre o seu voo</h1>
         <form onSubmit={submit} className="mt-7 grid gap-4 rounded-2xl bg-white p-5 shadow-lg shadow-slate-200/70 sm:grid-cols-2 lg:grid-cols-4">
-          <label className={label}>Aeroporto de partida<input name="origin" required placeholder="LAD" pattern="[A-Za-z]{3}" maxLength={3} className={`${field} uppercase`} /></label>
-          <label className={label}>Aeroporto de chegada<input name="destination" required placeholder="LIS" pattern="[A-Za-z]{3}" maxLength={3} className={`${field} uppercase`} /></label>
+          <PlaceInput name="origin" title="Aeroporto de partida" placeholder="Luanda ou LAD" />
+          <PlaceInput name="destination" title="Aeroporto de chegada" placeholder="Lisboa ou LIS" />
           <label className={label}>Data de partida<input name="departDate" required type="date" value={departure} onChange={(event) => setDeparture(event.target.value)} className={field} /></label>
           <label className={label}>Regresso (opcional)<input name="returnDate" min={departure} type="date" className={field} /></label>
           <label className={label}>Adultos<select name="adults" defaultValue="1" className={field}>{Array.from({ length: 9 }, (_, i) => i + 1).map((n) => <option key={n}>{n}</option>)}</select></label>
@@ -73,6 +79,125 @@ export function FlightSearch() {
         )}
       </div>
     </main>
+  );
+}
+
+type Place = { id: string; code: string; name: string; city: string; country: string };
+
+function PlaceInput({ name, title, placeholder }: { name: string; title: string; placeholder: string }) {
+  const id = useId();
+  const [value, setValue] = useState("");
+  const [selectedCode, setSelectedCode] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [reply, setReply] = useState<{ query: string; places: Place[]; failed?: boolean }>();
+  const query = value.trim();
+  const shouldSuggest = open && !selectedCode && query.length >= 2;
+  const current = shouldSuggest && reply?.query === query ? reply : undefined;
+  const places = current?.places ?? [];
+  const listOpen = places.length > 0;
+  const code = selectedCode || (/^[A-Za-z]{3}$/.test(query) ? query.toUpperCase() : "");
+
+  useEffect(() => {
+    if (!shouldSuggest) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/flights/airports?query=${encodeURIComponent(query)}`, { signal: controller.signal });
+        if (!response.ok) throw new Error("As sugestões não estão disponíveis.");
+        const { data } = await response.json() as { data: Place[] };
+        if (!controller.signal.aborted) {
+          setReply({ query, places: data.filter((place) => /^[A-Z]{3}$/.test(place.code)).slice(0, 8) });
+        }
+      } catch {
+        if (!controller.signal.aborted) setReply({ query, places: [], failed: true });
+      }
+    }, 320);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, shouldSuggest]);
+
+  function select(place: Place) {
+    setSelectedCode(place.code);
+    setValue(`${place.city || place.name} (${place.code})`);
+    setActive(-1);
+    setOpen(false);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      setOpen(false);
+      setActive(-1);
+    }
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && listOpen) {
+      event.preventDefault();
+      const next = event.key === "ArrowDown" ? Math.min(active + 1, places.length - 1)
+        : active < 0 ? places.length - 1 : Math.max(active - 1, 0);
+      setActive(next);
+      document.getElementById(`${id}-place-${next}`)?.scrollIntoView({ block: "nearest" });
+    }
+    if (event.key === "Enter" && listOpen && places[active]) {
+      event.preventDefault();
+      select(places[active]);
+    }
+  }
+
+  return (
+    <div className="relative min-w-0">
+      <label className={label} htmlFor={id}>
+        {title}
+        <input
+          id={id}
+          value={value}
+          placeholder={placeholder}
+          required
+          maxLength={80}
+          autoComplete="off"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={listOpen}
+          aria-controls={listOpen ? `${id}-places` : undefined}
+          aria-activedescendant={listOpen && places[active] ? `${id}-place-${active}` : undefined}
+          className={`${field} w-full`}
+          onFocus={() => setOpen(true)}
+          onBlur={() => { setOpen(false); setActive(-1); }}
+          onKeyDown={onKeyDown}
+          onChange={(event) => {
+            setValue(event.target.value);
+            setSelectedCode("");
+            setActive(-1);
+            setOpen(true);
+          }}
+        />
+      </label>
+      <input type="hidden" name={name} value={code} />
+      {listOpen && (
+        <ul id={`${id}-places`} role="listbox" aria-label={title} className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+          {places.map((place, index) => (
+            <li
+              id={`${id}-place-${index}`}
+              key={place.id}
+              role="option"
+              aria-selected={index === active}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => select(place)}
+              className={`cursor-pointer px-3 py-2 text-sm hover:bg-blue-50 ${index === active ? "bg-blue-50" : ""}`}
+            >
+              <span className="block font-semibold text-slate-900">{place.city || place.name} · {place.code}</span>
+              {place.city && place.city !== place.name && <span className="block text-xs text-slate-600">{place.name}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {shouldSuggest && !listOpen && (
+        <p role="status" className="absolute z-20 mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 shadow-lg">
+          {!current ? "A procurar aeroportos…" : current.failed ? "Sugestões indisponíveis. Pode indicar um código IATA." : "Nenhuma sugestão encontrada."}
+        </p>
+      )}
+    </div>
   );
 }
 
