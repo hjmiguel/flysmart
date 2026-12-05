@@ -47,7 +47,7 @@ export type DuffelOrder = {
   total_amount: string;
   total_currency: string;
   cancelled_at?: string | null;
-  documents?: { document_type: string }[];
+  documents?: { type: string; unique_identifier: string }[];
   payment_status?: {
     awaiting_payment: boolean;
     payment_required_by?: string | null;
@@ -131,4 +131,17 @@ export async function createHold(offerId: string, passengers: OrderPassenger[], 
 
 export async function getOrder(orderId: string) {
   return (await duffel<DuffelOrder>(`/air/orders/${encodeURIComponent(orderId)}`)).data;
+}
+
+export async function paySandboxOrder(order: DuffelOrder) {
+  if (!env.DUFFEL_ACCESS_TOKEN?.startsWith("duffel_test_") || order.live_mode !== false) {
+    throw new Error("O pagamento só está disponível para ordens de teste da Duffel.");
+  }
+  return (await duffel<{ id: string; status: "pending" | "succeeded" | "failed" | "cancelled" }>("/air/payments", {
+    method: "POST",
+    body: JSON.stringify({ data: {
+      order_id: order.id,
+      payment: { type: "balance", amount: order.total_amount, currency: order.total_currency },
+    } }),
+  })).data;
 }
