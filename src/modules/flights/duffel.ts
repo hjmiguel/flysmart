@@ -27,6 +27,7 @@ type Carrier = { name: string; iata_code?: string; logo_symbol_url?: string };
 type Baggage = { type: "checked" | "carry_on"; quantity: number };
 type FareRule = { allowed?: boolean | null; penalty_amount?: string | null; penalty_currency?: string | null };
 export type FlightSlice = {
+  duration?: string | null;
   segments: {
     origin: Place;
     destination: Place;
@@ -44,6 +45,10 @@ export type DuffelOffer = {
   id: string;
   total_amount: string;
   total_currency: string;
+  base_amount?: string | null;
+  base_currency?: string | null;
+  tax_amount?: string | null;
+  tax_currency?: string | null;
   expires_at: string;
   live_mode: boolean;
   owner: Carrier;
@@ -51,6 +56,7 @@ export type DuffelOffer = {
   passengers: { id: string; age?: number | null; type?: string }[];
   payment_requirements?: { requires_instant_payment: boolean };
   passenger_identity_documents_required?: boolean;
+  supported_passenger_identity_document_types?: string[] | null;
   conditions?: {
     change_before_departure?: FareRule | null;
     refund_before_departure?: FareRule | null;
@@ -83,6 +89,12 @@ export type OrderPassenger = {
   email: string;
   phone_number: string;
   infant_passenger_id?: string;
+  identity_documents?: {
+    type: "passport";
+    unique_identifier: string;
+    issuing_country_code: string;
+    expires_on: string;
+  }[];
 };
 
 export class DuffelError extends Error {
