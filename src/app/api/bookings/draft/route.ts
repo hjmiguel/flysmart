@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import { getSession, sessionCookieName } from "@/modules/auth/service";
 import { createHold, DuffelError, getOffer, type OrderPassenger } from "@/modules/flights/duffel";
+import { ageMatchesSearch } from "@/modules/bookings/validation.mjs";
 
 const offerId = z.string().regex(/^off_[a-zA-Z0-9]+$/).max(120);
 const phone = z.string().trim().regex(/^\+[1-9]\d{6,14}$/);
@@ -44,12 +45,6 @@ function searchPassengers(passengers: Prisma.JsonValue) {
     }
     return { age: null, id: null };
   });
-}
-
-function ageAt(birthDate: string, travelDate: string) {
-  const [year, month, day] = birthDate.split("-").map(Number);
-  const [travelYear, travelMonth, travelDay] = travelDate.split("-").map(Number);
-  return travelYear - year - Number(travelMonth < month || (travelMonth === month && travelDay < day));
 }
 
 function referenceFor(userId: string, searchId: string) {
@@ -124,10 +119,9 @@ export async function POST(request: Request) {
     return jsonError("Os viajantes devem corresponder à pesquisa.", 422);
   }
   const lastTravelDate = (stored.search.returnDate ?? stored.search.departDate).toISOString().slice(0, 10);
-  if (data.travelers.some((item, i) => {
-    const age = ageAt(item.birthDate, lastTravelDate);
-    return item.birthDate > new Date().toISOString().slice(0, 10) || (ages[i] === null ? age < 18 : age !== ages[i]);
-  })) return jsonError("As datas de nascimento devem corresponder às idades na data do último voo.", 422);
+  if (data.travelers.some((item, i) => !ageMatchesSearch(item.birthDate, lastTravelDate, ages[i]))) {
+    return jsonError("As datas de nascimento devem corresponder às idades na data do último voo.", 422);
+  }
 
   const infants = ids.filter((_, i) => ages[i] !== null && ages[i]! < 2);
   const passengers: OrderPassenger[] = data.travelers.map((item, i) => ({
