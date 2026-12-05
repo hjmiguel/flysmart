@@ -7,6 +7,14 @@ import { BaggageLine, FareConditions, FlightItinerary, flightDuration, includedB
 
 const field = "min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-slate-900";
 const label = "grid gap-1 text-sm font-medium";
+const searchTile = "grid min-h-16 min-w-0 content-center gap-0.5 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 focus-within:border-blue-500";
+const tileCaption = "text-xs font-semibold text-slate-600";
+const tileInput = "w-full min-w-0 bg-transparent text-sm font-semibold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-500";
+const tripOption = "cursor-pointer";
+const tripPill = "block rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 peer-checked:bg-blue-700 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2";
+const quickFilter = "inline-flex min-h-9 items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 sm:text-sm";
+const cabinClasses = { economy: "Económica", premium_economy: "Económica premium", business: "Executiva", first: "Primeira classe" } as const;
+type CabinClass = keyof typeof cabinClasses;
 
 type SearchPage = { offers: DuffelOffer[]; nextCursor: string | null };
 type SearchResults = SearchPage & {
@@ -14,6 +22,7 @@ type SearchResults = SearchPage & {
   testMode: boolean;
   maxConnections: number;
   sort: OfferSort;
+  checkedBag: boolean;
 };
 
 type PlaceValue = { text: string; selectedCode: string };
@@ -29,6 +38,11 @@ export function FlightSearch() {
   const [originPlace, setOriginPlace] = useState(emptyPlace);
   const [destinationPlace, setDestinationPlace] = useState(emptyPlace);
   const [roundTrip, setRoundTrip] = useState(false);
+  const [cabinClass, setCabinClass] = useState<CabinClass>("economy");
+  const [connectionLimit, setConnectionLimit] = useState(1);
+  const [directOnly, setDirectOnly] = useState(false);
+  const maxConnections = directOnly ? 0 : connectionLimit;
+  const [checkedBag, setCheckedBag] = useState(false);
   const [adults, setAdults] = useState(1);
   const [travelerAges, setTravelerAges] = useState<Record<TravelerGroup, number[]>>({ children: [], teens: [], infants: [] });
   const ages = travelerGroups.flatMap(({ name }) => travelerAges[name]);
@@ -53,7 +67,6 @@ export function FlightSearch() {
       setError("Seleccione uma sugestão de partida e chegada ou indique os códigos IATA.");
       return;
     }
-    const maxConnections = Number(form.get("maxConnections"));
     const sort = form.get("sort") === "total_duration" ? "total_duration" : "total_amount";
     if (origin === destination || adults + ages.length > 9 || travelerAges.infants.length > adults) {
       setError(origin === destination ? "Escolha aeroportos diferentes." : "Pode pesquisar até nove viajantes, com um adulto por bebé.");
@@ -68,10 +81,10 @@ export function FlightSearch() {
           origin,
           destination,
           departDate: form.get("departDate"),
-          returnDate: roundTrip ? returnDate : undefined,
+          returnDate: roundTrip ? form.get("returnDate") : undefined,
           adults,
           ages,
-          cabinClass: form.get("cabinClass"),
+          cabinClass,
           maxConnections,
           sort,
           outboundTimes: timeFilters(form, "outbound"),
@@ -80,7 +93,7 @@ export function FlightSearch() {
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível pesquisar voos.");
-      setResults({ ...payload.data, maxConnections, sort });
+      setResults({ ...payload.data, maxConnections, sort, checkedBag });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ocorreu um erro inesperado.");
     } finally {
@@ -124,54 +137,106 @@ export function FlightSearch() {
         </div>
       </div>
       <div className="mx-auto -mt-14 max-w-6xl px-4 pb-12 sm:px-8">
-        <form onSubmit={submit} className="grid gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/70 sm:grid-cols-2 lg:grid-cols-4">
-          <fieldset className="flex flex-wrap items-center gap-4 sm:col-span-2 lg:col-span-3">
+        <form onSubmit={submit} aria-label="Pesquisa de voos" className="rounded-3xl border border-slate-200 bg-white p-4 shadow-lg shadow-slate-200/70 sm:p-5">
+          <fieldset className="mb-4 inline-flex flex-wrap gap-1 rounded-2xl bg-slate-100 p-1">
             <legend className="sr-only">Tipo de viagem</legend>
-            <label className="flex items-center gap-2 text-sm font-semibold"><input type="radio" name="tripType" checked={!roundTrip} onChange={() => setRoundTrip(false)} /> Só ida</label>
-            <label className="flex items-center gap-2 text-sm font-semibold"><input type="radio" name="tripType" checked={roundTrip} onChange={() => setRoundTrip(true)} /> Ida e volta</label>
+            <label className={tripOption}>
+              <input className="peer sr-only" type="radio" name="tripType" checked={!roundTrip} onChange={() => setRoundTrip(false)} />
+              <span className={tripPill}>Só ida</span>
+            </label>
+            <label className={tripOption}>
+              <input className="peer sr-only" type="radio" name="tripType" checked={roundTrip} onChange={() => setRoundTrip(true)} />
+              <span className={tripPill}>Ida e volta</span>
+            </label>
           </fieldset>
-          <label className={label}>Classe<select name="cabinClass" className={field} defaultValue="economy"><option value="economy">Económica</option><option value="premium_economy">Económica premium</option><option value="business">Executiva</option><option value="first">Primeira classe</option></select></label>
-          <div className="grid items-end gap-2 sm:col-span-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-            <PlaceInput name="origin" title="Aeroporto de partida" placeholder="Luanda ou LAD" place={originPlace} onChange={setOriginPlace} />
-            <button type="button" onClick={() => { setOriginPlace(destinationPlace); setDestinationPlace(originPlace); }} aria-label="Trocar aeroportos" className="justify-self-center rounded-xl border border-slate-300 px-3 py-2 text-lg text-blue-800">⇄</button>
-            <PlaceInput name="destination" title="Aeroporto de chegada" placeholder="Lisboa ou LIS" place={destinationPlace} onChange={setDestinationPlace} />
+          <div className="grid gap-2.5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:grid-cols-[minmax(0,2fr)_minmax(0,1.55fr)_minmax(0,1fr)_auto]">
+            <div className="relative grid gap-2 sm:grid-cols-2 sm:gap-5">
+              <PlaceInput name="origin" title="Aeroporto de partida" caption="De onde?" placeholder="Cidade ou aeroporto" place={originPlace} onChange={setOriginPlace} />
+              <button type="button" onClick={() => { setOriginPlace(destinationPlace); setDestinationPlace(originPlace); }} aria-label="Trocar aeroportos" className="absolute right-3 top-1/2 z-10 grid size-8 -translate-y-1/2 place-items-center rounded-full border border-slate-200 bg-white text-lg leading-none text-blue-800 hover:border-blue-300 hover:bg-blue-50 sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
+                <span aria-hidden="true" className="rotate-90 sm:rotate-0">⇄</span>
+              </button>
+              <PlaceInput name="destination" title="Aeroporto de chegada" caption="Para onde?" placeholder="Cidade ou aeroporto" place={destinationPlace} onChange={setDestinationPlace} />
+            </div>
+            <div className={`grid gap-2 ${roundTrip ? "grid-cols-2" : ""}`}>
+              <label className={searchTile}>
+                <span className={tileCaption}>Partida</span>
+                <input name="departDate" aria-label="Data de partida" required type="date" value={departure} onChange={(event) => { const date = event.target.value; setDeparture(date); if (returnDate < date) setReturnDate(""); }} className={tileInput} />
+              </label>
+              {roundTrip && <label className={searchTile}>
+                <span className={tileCaption}>Regresso</span>
+                <input name="returnDate" aria-label="Data de regresso" required min={departure} type="date" value={returnDate} onChange={(event) => setReturnDate(event.target.value)} className={tileInput} />
+              </label>}
+            </div>
+            <details className="group relative" onKeyDown={(event) => {
+              if (event.key === "Escape" && event.currentTarget.open) {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }
+            }}>
+              <summary className={`${searchTile} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
+                <span className={tileCaption}>Viajantes e classe</span>
+                <span className="flex items-center justify-between gap-2 text-sm font-semibold">
+                  <span className="truncate">{adults + ages.length} · {cabinClasses[cabinClass]}</span>
+                  <span aria-hidden="true" className="shrink-0 text-blue-800 group-open:rotate-180">⌄</span>
+                </span>
+              </summary>
+              <div className="mt-2 grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-lg sm:grid-cols-2 lg:absolute lg:right-0 lg:z-30 lg:w-96">
+                <label className={label}>Classe<select className={field} value={cabinClass} onChange={(event) => setCabinClass(event.target.value as CabinClass)}>
+                  {Object.entries(cabinClasses).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+                </select></label>
+                <label className={label}>Adultos (18+)<select value={adults} className={field} onChange={(event) => setAdults(Number(event.target.value))}>
+                  {Array.from({ length: 9 }, (_, i) => i + 1).map((count) => <option key={count} disabled={count + ages.length > 9 || count < travelerAges.infants.length}>{count}</option>)}
+                </select></label>
+                {travelerGroups.map(({ name, label: groupLabel, minimumAge, maximumAge }) => {
+                  const group = travelerAges[name];
+                  return <div key={name} className="grid content-start gap-2">
+                    <label className={label}>{groupLabel}<select value={group.length} className={field} onChange={(event) => {
+                      const count = Number(event.target.value);
+                      setTravelerAges({ ...travelerAges, [name]: Array.from({ length: count }, (_, i) => group[i] ?? minimumAge) });
+                    }}>{Array.from({ length: 9 }, (_, count) => <option key={count} disabled={count > 9 - adults - ages.length + group.length || (name === "infants" && count > adults)}>{count}</option>)}</select></label>
+                    {group.map((age, i) => <label className={label} key={i}>Idade no último voo · {i + 1}<select className={field} value={age} onChange={(event) => {
+                      const nextAge = Number(event.target.value);
+                      setTravelerAges({ ...travelerAges, [name]: group.map((value, index) => index === i ? nextAge : value) });
+                    }}>{Array.from({ length: maximumAge - minimumAge + 1 }, (_, index) => minimumAge + index).map((value) => <option key={value}>{value}</option>)}</select></label>)}
+                  </div>;
+                })}
+                <button type="button" className="justify-self-end rounded-lg bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 sm:col-span-2" onClick={(event) => {
+                  const details = event.currentTarget.closest("details");
+                  if (details) {
+                    details.open = false;
+                    details.querySelector("summary")?.focus();
+                  }
+                }}>Concluir</button>
+              </div>
+            </details>
+            <button disabled={loading || loadingMore} className="min-h-14 rounded-2xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60">{loading ? "A pesquisar…" : "Pesquisar voos"}</button>
           </div>
-          <label className={label}>Data de partida<input name="departDate" required type="date" value={departure} onChange={(event) => { const date = event.target.value; setDeparture(date); if (returnDate < date) setReturnDate(""); }} className={field} /></label>
-          {roundTrip && <label className={label}>Data de regresso<input name="returnDate" required min={departure} type="date" value={returnDate} onChange={(event) => setReturnDate(event.target.value)} className={field} /></label>}
-          <details className="rounded-xl border border-slate-200 p-3 sm:col-span-2 lg:col-span-4">
-            <summary className="cursor-pointer text-sm font-semibold">Viajantes · {adults + ages.length}</summary>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <label className={label}>Adultos (18+)<select value={adults} className={field} onChange={(event) => setAdults(Number(event.target.value))}>{Array.from({ length: 9 }, (_, i) => i + 1).map((count) => <option key={count}>{count}</option>)}</select></label>
-              {travelerGroups.map(({ name, label: groupLabel, minimumAge, maximumAge }) => {
-                const group = travelerAges[name];
-                return <div key={name} className="grid content-start gap-2">
-                  <label className={label}>{groupLabel}<select value={group.length} className={field} onChange={(event) => {
-                    const count = Number(event.target.value);
-                    setTravelerAges({ ...travelerAges, [name]: Array.from({ length: count }, (_, i) => group[i] ?? minimumAge) });
-                  }}>{Array.from({ length: 9 }, (_, count) => <option key={count} disabled={count > 9 - adults - ages.length + group.length || (name === "infants" && count > adults)}>{count}</option>)}</select></label>
-                  {group.map((age, i) => <label className={label} key={i}>Idade no último voo · {i + 1}<select className={field} value={age} onChange={(event) => {
-                    const nextAge = Number(event.target.value);
-                    setTravelerAges({ ...travelerAges, [name]: group.map((value, index) => index === i ? nextAge : value) });
-                  }}>{Array.from({ length: maximumAge - minimumAge + 1 }, (_, index) => minimumAge + index).map((value) => <option key={value}>{value}</option>)}</select></label>)}
-                </div>;
-              })}
-            </div>
-          </details>
-          <label className={label}>Ligações<select name="maxConnections" defaultValue="1" className={field}>
-            <option value="0">Sem ligações</option><option value="1">Até 1 ligação</option><option value="2">Até 2 ligações</option>
-          </select></label>
-          <label className={label}>Ordenar por<select name="sort" defaultValue="total_amount" className={field}>
-            <option value="total_amount">Menor preço</option><option value="total_duration">Menor duração</option>
-          </select></label>
-          <details className="rounded-lg border border-slate-200 p-3 sm:col-span-2 lg:col-span-4">
-            <summary className="cursor-pointer text-sm font-semibold text-slate-700">Filtros de horário</summary>
-            <p className="mt-3 text-sm text-slate-600">Horas locais de cada aeroporto.</p>
-            <div className="mt-3 grid gap-4 lg:grid-cols-2">
-              <TimeFilters direction="outbound" title="Ida" />
-              {roundTrip && <TimeFilters direction="inbound" title="Regresso" />}
-            </div>
-          </details>
-          <button disabled={loading || loadingMore} className="mt-auto rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white disabled:opacity-60">{loading ? "A pesquisar…" : "Pesquisar"}</button>
+          <div className="mt-4 flex flex-wrap items-start gap-2">
+            <label className={quickFilter}><input type="checkbox" checked={directOnly} onChange={(event) => setDirectOnly(event.target.checked)} /> Voos directos</label>
+            <label className={quickFilter}><input type="checkbox" checked={checkedBag} onChange={(event) => setCheckedBag(event.target.checked)} /> Bagagem de porão incluída</label>
+            <details className="group/options min-w-0 open:basis-full">
+              <summary className={`${quickFilter} w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>Mais opções <span aria-hidden="true" className="group-open/options:rotate-180">⌄</span></summary>
+              <div className="mt-2 w-full rounded-xl border border-slate-200 p-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className={label}>Ligações<select value={maxConnections} onChange={(event) => {
+                    const limit = Number(event.target.value);
+                    setDirectOnly(limit === 0);
+                    if (limit) setConnectionLimit(limit);
+                  }} className={field}>
+                    <option value="0">Sem ligações</option><option value="1">Até 1 ligação</option><option value="2">Até 2 ligações</option>
+                  </select></label>
+                  <label className={label}>Ordenar por<select name="sort" defaultValue="total_amount" className={field}>
+                    <option value="total_amount">Menor preço</option><option value="total_duration">Menor duração</option>
+                  </select></label>
+                </div>
+                <p className="mt-4 text-sm text-slate-600">Horários locais de cada aeroporto</p>
+                <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                  <TimeFilters direction="outbound" title="Ida" />
+                  {roundTrip && <TimeFilters direction="inbound" title="Regresso" />}
+                </div>
+              </div>
+            </details>
+          </div>
         </form>
         {error && <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
         {results && <FlightResults key={results.offerRequestId} results={results} loadMore={loadMore} loadingMore={loadingMore} pageError={pageError} />}
@@ -205,7 +270,7 @@ function TimeFilters({ direction, title }: { direction: "outbound" | "inbound"; 
 
 type Place = { id: string; code: string; name: string; city: string; country: string };
 
-function PlaceInput({ name, title, placeholder, place, onChange }: { name: string; title: string; placeholder: string; place: PlaceValue; onChange: (place: PlaceValue) => void }) {
+function PlaceInput({ name, title, caption, placeholder, place, onChange }: { name: string; title: string; caption: string; placeholder: string; place: PlaceValue; onChange: (place: PlaceValue) => void }) {
   const id = useId();
   const { text: value, selectedCode } = place;
   const [open, setOpen] = useState(false);
@@ -266,10 +331,11 @@ function PlaceInput({ name, title, placeholder, place, onChange }: { name: strin
 
   return (
     <div className="relative min-w-0">
-      <label className={label} htmlFor={id}>
-        {title}
+      <label className={`${searchTile} pr-11 sm:pr-3`} htmlFor={id}>
+        <span className={tileCaption}>{caption}</span>
         <input
           id={id}
+          aria-label={title}
           value={value}
           placeholder={placeholder}
           required
@@ -280,7 +346,7 @@ function PlaceInput({ name, title, placeholder, place, onChange }: { name: strin
           aria-expanded={listOpen}
           aria-controls={listOpen ? `${id}-places` : undefined}
           aria-activedescendant={listOpen && places[active] ? `${id}-place-${active}` : undefined}
-          className={`${field} w-full`}
+          className={tileInput}
           onFocus={() => setOpen(true)}
           onBlur={() => { setOpen(false); setActive(-1); }}
           onKeyDown={onKeyDown}
@@ -293,7 +359,7 @@ function PlaceInput({ name, title, placeholder, place, onChange }: { name: strin
       </label>
       <input type="hidden" name={name} value={code} />
       {listOpen && (
-        <ul id={`${id}-places`} role="listbox" aria-label={title} className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+        <ul id={`${id}-places`} role="listbox" aria-label={title} className="absolute z-40 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
           {places.map((place, index) => (
             <li
               id={`${id}-place-${index}`}
@@ -311,7 +377,7 @@ function PlaceInput({ name, title, placeholder, place, onChange }: { name: strin
         </ul>
       )}
       {shouldSuggest && !listOpen && (
-        <p role="status" className="absolute z-20 mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 shadow-lg">
+        <p role="status" className="absolute z-40 mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 shadow-lg">
           {!current ? "A procurar aeroportos…" : current.failed ? "Sugestões indisponíveis. Pode indicar um código IATA." : "Nenhuma sugestão encontrada."}
         </p>
       )}
@@ -327,7 +393,7 @@ function FlightResults({ results, loadMore, loadingMore, pageError }: {
 }) {
   const [selectedAirlines, setSelectedAirlines] = useState<string[]>([]);
   const [connections, setConnections] = useState("");
-  const [checkedBag, setCheckedBag] = useState(false);
+  const [checkedBag, setCheckedBag] = useState(results.checkedBag);
   const [minimum, setMinimum] = useState("");
   const [maximum, setMaximum] = useState("");
   const [order, setOrder] = useState("provider");
