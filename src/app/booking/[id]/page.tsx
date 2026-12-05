@@ -2,11 +2,31 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { cookies } from "next/headers";
+import { z } from "zod";
 import { db } from "@/lib/db";
 import { getSession, sessionCookieName } from "@/modules/auth/service";
 import { getOrder } from "@/modules/flights/duffel";
 import { duffelSandbox, proxySandbox, referenceDeadline, sandboxConfig } from "@/modules/payments/sandbox-checkout";
 
+const airport = z.object({ iata_code: z.string(), name: z.string(), city_name: z.string().nullish() });
+const airline = z.object({ name: z.string(), iata_code: z.string().nullish() });
+const sliceSchema = z.array(z.object({
+  duration: z.string().nullish(),
+  segments: z.array(z.object({
+    origin: airport,
+    destination: airport,
+    departing_at: z.string(),
+    arriving_at: z.string(),
+    origin_terminal: z.string().nullish(),
+    destination_terminal: z.string().nullish(),
+    operating_carrier: airline.nullish(),
+    marketing_carrier: airline.nullish(),
+    marketing_carrier_flight_number: z.string().nullish(),
+    stops: z.array(z.object({ airport })).nullish(),
+  })).min(1),
+})).min(1);
+
+type TripSlices = z.infer<typeof sliceSchema>;
 type BookingPageProps = { params: Promise<{ id: string }>; searchParams: Promise<{ payment?: string }> };
 
 export default function BookingPage({ params, searchParams }: BookingPageProps) {
@@ -23,6 +43,9 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
   if (!booking) notFound();
 
   const order = booking.providerOrderRef ? await getOrder(booking.providerOrderRef).catch(() => null) : null;
+  const confirmedTrip = sliceSchema.safeParse(order?.slices);
+  const savedOffer = z.object({ slices: sliceSchema }).safeParse(booking.offer.raw);
+  const trip = confirmedTrip.success ? confirmedTrip.data : savedOffer.success ? savedOffer.data.slices : [];
   const deadline = order?.payment_status?.payment_required_by ?? booking.expiresAt?.toISOString();
   const expired = booking.status === "PENDING_PAYMENT" && deadline && Date.parse(deadline) <= Date.now()
     && !order?.documents?.length && (!order || order.payment_status?.awaiting_payment === false);
@@ -65,25 +88,12 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
         <dl className="mt-6 grid gap-4 rounded-xl bg-slate-50 p-5 sm:grid-cols-2">
           <div><dt className="text-sm text-slate-500">Estado</dt><dd className="font-semibold">{label}</dd></div>
           <div><dt className="text-sm text-slate-500">Total</dt><dd>{order?.total_amount ?? booking.offer.totalAmount.toString()} {order?.total_currency ?? booking.offer.currency}</dd></div>
-          {order?.booking_reference && <div><dt className="text-sm text-slate-500">Localizador da companhia</dt><dd>{order.booking_reference}</dd></div>}
           {booking.providerOrderRef && deadline && <div><dt className="text-sm text-slate-500">Prazo de pagamento</dt><dd>{new Date(deadline).toLocaleString("pt-PT", { timeZone: "Africa/Luanda", timeZoneName: "short" })}</dd></div>}
           <div><dt className="text-sm text-slate-500">Contacto</dt><dd>{booking.contactEmail}</dd><dd>{booking.contactPhone}</dd></div>
           <div><dt className="text-sm text-slate-500">Viajantes</dt>{booking.travelers.map((traveler) => <dd key={traveler.id}>{traveler.firstName} {traveler.lastName}</dd>)}</div>
         </dl>
-        {order?.slices?.length ? <section className="mt-6">
-          <h2 className="font-semibold">Itinerário</h2>
-          {order.slices.map(({ segments }, index) => <ul key={index} className="mt-2 grid gap-2 text-sm text-slate-700">
-            {segments.map((segment, i) => <li key={i}>
-              {segment.origin.iata_code} → {segment.destination.iata_code} · {segment.departing_at.replace("T", " ").slice(0, 16)} · {segment.operating_carrier?.name ?? segment.marketing_carrier?.name}
-              {segment.marketing_carrier_flight_number ? ` · ${segment.marketing_carrier?.iata_code ?? ""}${segment.marketing_carrier_flight_number}` : ""}
-            </li>)}
-          </ul>)}
-        </section> : null}
+        <TripDetails slices={trip} confirmed={confirmedTrip.success} locator={order?.booking_reference} tickets={tickets} />
         {booking.status === "DRAFT" && <p className="mt-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">A FlySmart ainda não confirmou a pré-reserva. Guarde esta referência e contacte o apoio antes de tentar reservar novamente.</p>}
-        {tickets.length > 0 && <section className="mt-6" aria-label="Bilhetes electrónicos">
-          <h2 className="font-semibold">Bilhetes electrónicos</h2>
-          <ul className="mt-2 grid gap-1 text-sm">{tickets.map((ticket) => <li key={ticket.unique_identifier}>{ticket.unique_identifier}</li>)}</ul>
-        </section>}
         {sandbox && <section className="mt-6 space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800">
           <h2 className="font-semibold">Multicaixa de teste</h2>
           <p>Ambiente de teste. Use o simulador da ProxyPay.</p>
@@ -111,4 +121,97 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
       </section>
     </main>
   );
+}
+
+function TripDetails({ slices, confirmed, locator, tickets }: {
+  slices: TripSlices;
+  confirmed: boolean;
+  locator?: string;
+  tickets: { unique_identifier: string }[];
+}) {
+  return (
+    <section aria-labelledby="trip-details" className="mt-7 space-y-4">
+      <h2 id="trip-details" className="text-xl font-bold">Detalhes da viagem</h2>
+      {(locator || tickets.length > 0) && (
+        <dl className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
+          {locator && <div><dt className="text-sm text-slate-600">Localizador da companhia</dt><dd className="font-semibold">{locator}</dd></div>}
+          {tickets.length > 0 && <div>
+            <dt className="text-sm text-slate-600">{tickets.length === 1 ? "Bilhete electrónico" : "Bilhetes electrónicos"}</dt>
+            {tickets.map((ticket) => <dd key={ticket.unique_identifier} className="font-semibold">{ticket.unique_identifier}</dd>)}
+          </div>}
+        </dl>
+      )}
+      {slices.length === 0 ? <p className="text-sm text-slate-600">Os detalhes do itinerário ainda não estão disponíveis.</p> : (
+        <p className="text-sm text-slate-600">{confirmed ? "Os horários são locais em cada aeroporto." : "Itinerário da oferta guardada. Os horários são locais e estão sujeitos a confirmação."}</p>
+      )}
+      {slices.map(({ segments, duration }, i) => {
+        const first = segments[0];
+        const last = segments[segments.length - 1];
+        const totalDuration = formatDuration(duration);
+        const connections = segments.length - 1;
+        const stops = segments.reduce((total, segment) => total + (segment.stops?.length ?? 0), 0);
+        const routeNotes = [
+          connections ? (connections === 1 ? "1 ligação" : `${connections} ligações`) : null,
+          stops ? (stops === 1 ? "1 paragem intermédia" : `${stops} paragens intermédias`) : null,
+        ].filter(Boolean);
+        return (
+          <article key={i} className="overflow-hidden rounded-xl border border-slate-200">
+            <header className="bg-slate-50 p-4">
+              <h3 className="font-semibold">{i === 0 ? "Ida" : i === 1 ? "Regresso" : `Trajecto ${i + 1}`} · {first.origin.iata_code} → {last.destination.iata_code}</h3>
+              <p className="mt-1 text-sm text-slate-600">{routeNotes.join(" · ") || "Voo directo"}{totalDuration ? ` · ${totalDuration}` : ""}</p>
+            </header>
+            <ol className="divide-y divide-slate-200">
+              {segments.map((segment, index) => {
+                const previous = segments[index - 1];
+                const flightNumber = segment.marketing_carrier_flight_number
+                  ? `${segment.marketing_carrier?.iata_code ?? ""}${segment.marketing_carrier_flight_number}` : null;
+                const carrier = segment.operating_carrier?.name ?? segment.marketing_carrier?.name;
+                return (
+                  <li key={index} className="p-4">
+                    {previous && <p className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
+                      {previous.destination.iata_code === segment.origin.iata_code
+                        ? `Ligação em ${segment.origin.city_name || segment.origin.name} (${segment.origin.iata_code})`
+                        : `Mudança de aeroporto · ${previous.destination.iata_code} → ${segment.origin.iata_code}`}
+                    </p>}
+                    {(carrier || flightNumber) && <p className="mb-3 text-sm font-semibold">{[carrier, flightNumber].filter(Boolean).join(" · ")}</p>}
+                    <dl className="grid gap-4 sm:grid-cols-2">
+                      <FlightTime label="Partida" place={segment.origin} scheduled={segment.departing_at} terminal={segment.origin_terminal} />
+                      <FlightTime label="Chegada" place={segment.destination} scheduled={segment.arriving_at} terminal={segment.destination_terminal} />
+                    </dl>
+                    {segment.stops?.map(({ airport: stop }, stopIndex) => <p key={stopIndex} className="mt-3 text-sm text-slate-600">Paragem intermédia em {stop.name} ({stop.iata_code})</p>)}
+                  </li>
+                );
+              })}
+            </ol>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+function FlightTime({ label, place, scheduled, terminal }: {
+  label: string;
+  place: z.infer<typeof airport>;
+  scheduled: string;
+  terminal?: string | null;
+}) {
+  const match = scheduled.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/);
+  return (
+    <div>
+      <dt className="text-sm text-slate-600">{label}</dt>
+      <dd className="font-semibold">{place.city_name || place.name} ({place.iata_code})</dd>
+      {place.city_name && place.city_name !== place.name && <dd className="text-sm text-slate-600">{place.name}</dd>}
+      <dd className="mt-1 text-sm">{match ? <time dateTime={scheduled}>{match[3]}/{match[2]}/{match[1]} às {match[4]}</time> : "Horário a confirmar"}</dd>
+      {terminal && <dd className="text-sm text-slate-600">Terminal {terminal}</dd>}
+    </div>
+  );
+}
+
+function formatDuration(duration?: string | null) {
+  const parts = duration?.match(/^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  if (!parts) return "";
+  const hours = Number(parts[1] ?? 0) * 24 + Number(parts[2] ?? 0);
+  const minutes = Number(parts[3] ?? 0);
+  return [hours ? `${hours} h` : "", minutes ? `${minutes} min` : ""].filter(Boolean).join(" ");
 }
