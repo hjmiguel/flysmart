@@ -2,7 +2,7 @@ import "server-only";
 import { env } from "@/lib/env";
 
 const API = "https://api.duffel.com";
-const pageSize = 20;
+const pageSize = 10;
 
 export type OfferSort = "total_amount" | "total_duration";
 type TimeRange = { from: string; to: string };
@@ -23,7 +23,7 @@ export type FlightSearchInput = {
 };
 
 type Place = { iata_code: string; name: string };
-type Carrier = { name: string; iata_code?: string; logo_symbol_url?: string };
+type Carrier = { name: string; iata_code?: string; logo_symbol_url?: string | null };
 type Baggage = { type: "checked" | "carry_on"; quantity: number };
 type FareRule = { allowed?: boolean | null; penalty_amount?: string | null; penalty_currency?: string | null };
 export type FlightSlice = {
