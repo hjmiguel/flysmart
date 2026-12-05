@@ -283,6 +283,7 @@ function PlaceInput({ name, title, placeholder }: { name: string; title: string;
 }
 
 function OfferCard({ offer }: { offer: DuffelOffer }) {
+  const baggage = baggageSummary(offer);
   return (
     <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -300,6 +301,11 @@ function OfferCard({ offer }: { offer: DuffelOffer }) {
             return <p key={i} className="mt-2 text-sm text-slate-600">{first.origin.iata_code} → {last.destination.iata_code} · {first.departing_at.replace("T", " ").slice(0, 16)} · {notes.join(" · ") || "Directo"}</p>;
           })}
           <p className="mt-2 text-sm text-slate-600">{offer.payment_requirements?.requires_instant_payment === false ? "Aceita pré-reserva" : "Condições confirmadas na selecção"}</p>
+          <div className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2">
+            <p><span className="font-semibold">Bagagem:</span> {baggage || "informação indisponível"}</p>
+            <p><span className="font-semibold">Alteração:</span> <FareRule rule={offer.conditions?.change_before_departure} /></p>
+            <p><span className="font-semibold">Reembolso:</span> <FareRule rule={offer.conditions?.refund_before_departure} /></p>
+          </div>
         </div>
         <div className="flex items-center gap-4">
           <p className="text-xl font-bold">{offer.total_amount} {offer.total_currency}</p>
@@ -308,4 +314,18 @@ function OfferCard({ offer }: { offer: DuffelOffer }) {
       </div>
     </article>
   );
+}
+
+function baggageSummary(offer: DuffelOffer) {
+  const baggage = offer.slices.flatMap((slice) => slice.segments.flatMap((segment) => segment.passengers?.[0]?.baggages ?? []));
+  const carryOn = baggage.reduce((total, item) => item.type === "carry_on" ? Math.max(total, item.quantity) : total, 0);
+  const checked = baggage.reduce((total, item) => item.type === "checked" ? Math.max(total, item.quantity) : total, 0);
+  return [carryOn ? `${carryOn} mão` : "", checked ? `${checked} porão` : ""].filter(Boolean).join(" · ");
+}
+
+function FareRule({ rule }: { rule?: { allowed?: boolean | null; penalty_amount?: string | null; penalty_currency?: string | null } | null }) {
+  if (!rule) return "informação indisponível";
+  if (!rule.allowed) return "não permitida";
+  if (rule.penalty_amount && rule.penalty_currency) return `permitida · ${rule.penalty_amount} ${rule.penalty_currency}`;
+  return "permitida; penalização não indicada";
 }

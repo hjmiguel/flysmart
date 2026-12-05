@@ -24,6 +24,8 @@ export type FlightSearchInput = {
 
 type Place = { iata_code: string; name: string };
 type Carrier = { name: string; iata_code?: string; logo_symbol_url?: string };
+type Baggage = { type: "checked" | "carry_on"; quantity: number };
+type FareRule = { allowed?: boolean | null; penalty_amount?: string | null; penalty_currency?: string | null };
 export type FlightSlice = {
   segments: {
     origin: Place;
@@ -34,6 +36,7 @@ export type FlightSlice = {
     marketing_carrier?: Carrier;
     marketing_carrier_flight_number?: string;
     stops?: { airport: Place }[] | null;
+    passengers?: { baggages?: Baggage[] }[];
   }[];
 };
 
@@ -48,6 +51,10 @@ export type DuffelOffer = {
   passengers: { id: string; age?: number | null; type?: string }[];
   payment_requirements?: { requires_instant_payment: boolean };
   passenger_identity_documents_required?: boolean;
+  conditions?: {
+    change_before_departure?: FareRule | null;
+    refund_before_departure?: FareRule | null;
+  } | null;
 };
 
 export type DuffelOrder = {

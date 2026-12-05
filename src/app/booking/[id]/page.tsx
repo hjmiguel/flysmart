@@ -47,8 +47,7 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
   const savedOffer = z.object({ slices: sliceSchema }).safeParse(booking.offer.raw);
   const trip = confirmedTrip.success ? confirmedTrip.data : savedOffer.success ? savedOffer.data.slices : [];
   const deadline = order?.payment_status?.payment_required_by ?? booking.expiresAt?.toISOString();
-  const expired = booking.status === "PENDING_PAYMENT" && deadline && Date.parse(deadline) <= Date.now()
-    && !order?.documents?.length && (!order || order.payment_status?.awaiting_payment === false);
+  const expired = booking.status === "EXPIRED" || Boolean(order?.cancelled_at);
   const tickets = order?.documents?.filter((document) => document.type === "electronic_ticket") ?? [];
   const sandbox = session.user.role === "ADMIN" && order?.live_mode === false ? sandboxConfig() : null;
   const payment = sandbox ? booking.payments.find((item) => item.provider === proxySandbox) : null;
@@ -58,7 +57,7 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
   });
   const referenceExpiry = referenceDeadline(booking.expiresAt);
   const checkoutAvailable = sandbox && booking.status === "PENDING_PAYMENT" && !expired && !order?.cancelled_at
-    && order?.payment_status?.awaiting_payment && referenceExpiry && referenceExpiry.getTime() > Date.now();
+    && order?.payment_status?.awaiting_payment && referenceExpiry;
   const { payment: feedback } = await searchParams;
   const feedbackText = ({
     unavailable: "A pré-reserva não está disponível para pagamento de teste.",
