@@ -1,8 +1,9 @@
 "use client";
 
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { DuffelOffer, FlightTimes, OfferSort } from "@/modules/flights/duffel";
 import { BaggageLine, FareConditions, FlightItinerary, flightDuration, includedBags } from "./offer-details";
 
@@ -36,108 +37,89 @@ const travelerGroups = [
 ] as const;
 type TravelerGroup = typeof travelerGroups[number]["name"];
 
-export function FlightSearch() {
-  const [originPlace, setOriginPlace] = useState(emptyPlace);
-  const [destinationPlace, setDestinationPlace] = useState(emptyPlace);
-  const [roundTrip, setRoundTrip] = useState(false);
-  const [cabinClass, setCabinClass] = useState<CabinClass>("economy");
-  const [connectionLimit, setConnectionLimit] = useState(1);
-  const [directOnly, setDirectOnly] = useState(false);
-  const maxConnections = directOnly ? 0 : connectionLimit;
-  const [checkedBag, setCheckedBag] = useState(false);
-  const [adults, setAdults] = useState(1);
-  const [travelerAges, setTravelerAges] = useState<Record<TravelerGroup, number[]>>({ children: [], teens: [], infants: [] });
-  const ages = travelerGroups.flatMap(({ name }) => travelerAges[name]);
-  const [departure, setDeparture] = useState("");
-  const [returnDate, setReturnDate] = useState("");
-  const [results, setResults] = useState<SearchResults | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [pageError, setPageError] = useState("");
+const timeKeys = ["departure-from", "departure-to", "arrival-from", "arrival-to"];
+const iataCode = /^[A-Z]{3}$/;
+const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+function searchCriteria(params: URLSearchParams) {
+  const origin = params.get("origin") ?? "";
+  const destination = params.get("destination") ?? "";
+  const departDate = params.get("departDate") ?? "";
+  const returnDate = params.get("returnDate") || undefined;
+  const cabin = params.get("cabinClass") ?? "";
+  const cabinClass: CabinClass = Object.hasOwn(cabinClasses, cabin) ? cabin as CabinClass : "economy";
+  const requestedLimit = params.get("maxConnections");
+  const maxConnections = requestedLimit === "0" ? 0 : requestedLimit === "2" ? 2 : 1;
+  const sort: OfferSort = params.get("sort") === "total_duration" ? "total_duration" : "total_amount";
+  const ages = params.getAll("age").slice(0, 8).filter((age) => /^(?:[0-9]|1[0-7])$/.test(age)).map(Number);
+  const adults = Math.max(1, Math.min(9, Number(params.get("adults")) || 1));
+
+  return {
+    origin, destination, departDate, returnDate, adults, ages, cabinClass, maxConnections, sort,
+    outboundTimes: timeFilters(params, "outbound"),
+    inboundTimes: returnDate ? timeFilters(params, "inbound") : undefined,
+  };
+}
+
+export function EditableFlightSearch() {
+  const query = useSearchParams().toString();
+  return <FlightSearch key={query} query={query} />;
+}
+
+export function FlightSearch({ query = "" }: { query?: string }) {
+  const router = useRouter();
+  const [navigating, startTransition] = useTransition();
+  const saved = new URLSearchParams(query);
+  const criteria = searchCriteria(saved);
+  const [originPlace, setOriginPlace] = useState(() => iataCode.test(criteria.origin) ? { text: criteria.origin, selectedCode: criteria.origin } : emptyPlace);
+  const [destinationPlace, setDestinationPlace] = useState(() => iataCode.test(criteria.destination) ? { text: criteria.destination, selectedCode: criteria.destination } : emptyPlace);
+  const [roundTrip, setRoundTrip] = useState(Boolean(criteria.returnDate));
+  const [cabinClass, setCabinClass] = useState<CabinClass>(criteria.cabinClass);
+  const [connectionLimit, setConnectionLimit] = useState(criteria.maxConnections || 1);
+  const [directOnly, setDirectOnly] = useState(criteria.maxConnections === 0);
+  const maxConnections = directOnly ? 0 : connectionLimit;
+  const [checkedBag, setCheckedBag] = useState(saved.get("checkedBag") === "1");
+  const [adults, setAdults] = useState(criteria.adults);
+  const [travelerAges, setTravelerAges] = useState<Record<TravelerGroup, number[]>>(() => ({
+    children: criteria.ages.filter((age) => age >= 2 && age <= 11),
+    teens: criteria.ages.filter((age) => age >= 12),
+    infants: criteria.ages.filter((age) => age < 2),
+  }));
+  const ages = travelerGroups.flatMap(({ name }) => travelerAges[name]);
+  const [departure, setDeparture] = useState(isoDate.test(criteria.departDate) ? criteria.departDate : "");
+  const [returnDate, setReturnDate] = useState(criteria.returnDate ?? "");
+  const [error, setError] = useState("");
+
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (loading || loadingMore) return;
+    if (navigating) return;
     const form = new FormData(event.currentTarget);
     const origin = String(form.get("origin") ?? "");
     const destination = String(form.get("destination") ?? "");
-    setError("");
-    setPageError("");
-    setResults(null);
     if (!origin || !destination) {
       setError("Seleccione uma sugestão de partida e chegada ou indique os códigos IATA.");
       return;
     }
-    const sort = form.get("sort") === "total_duration" ? "total_duration" : "total_amount";
     if (origin === destination || adults + ages.length > 9 || travelerAges.infants.length > adults) {
       setError(origin === destination ? "Escolha aeroportos diferentes." : "Pode pesquisar até nove viajantes, com um adulto por bebé.");
       return;
     }
-    setLoading(true);
-    try {
-      const response = await fetch("/api/flights/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          origin,
-          destination,
-          departDate: form.get("departDate"),
-          returnDate: roundTrip ? form.get("returnDate") : undefined,
-          adults,
-          ages,
-          cabinClass,
-          maxConnections,
-          sort,
-          outboundTimes: timeFilters(form, "outbound"),
-          inboundTimes: roundTrip ? timeFilters(form, "inbound") : undefined,
-        }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível pesquisar voos.");
-      const { offerRequestId, testMode, offers, nextCursor }: InitialSearchPage = payload.data;
-      setResults({ offerRequestId, testMode, pages: [{ offers, nextCursor }], pageIndex: 0, maxConnections, sort, checkedBag });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Ocorreu um erro inesperado.");
-    } finally {
-      setLoading(false);
+    setError("");
+    const params = new URLSearchParams({
+      origin, destination, departDate: String(form.get("departDate") ?? ""),
+      adults: String(adults), cabinClass, maxConnections: String(maxConnections), sort: String(form.get("sort")),
+    });
+    if (roundTrip) params.set("returnDate", String(form.get("returnDate") ?? ""));
+    if (checkedBag) params.set("checkedBag", "1");
+    for (const age of ages) params.append("age", String(age));
+    for (const direction of roundTrip ? ["outbound", "inbound"] : ["outbound"]) {
+      for (const suffix of timeKeys) {
+        const key = `${direction}-${suffix}`;
+        const value = form.get(key);
+        if (typeof value === "string" && value) params.set(key, value);
+      }
     }
-  }
-
-  async function changePage(direction: -1 | 1) {
-    if (!results || loading || loadingMore) return;
-    const { offerRequestId, pageIndex, pages, maxConnections, sort } = results;
-    const target = pageIndex + direction;
-    if (target < 0) return;
-    setPageError("");
-    if (pages[target]) {
-      setResults({ ...results, pageIndex: target });
-      return;
-    }
-
-    const cursor = pages[pageIndex].nextCursor;
-    if (!cursor) return;
-    setLoadingMore(true);
-    try {
-      const query = new URLSearchParams({ offerRequestId, cursor, maxConnections: String(maxConnections), sort });
-      const response = await fetch(`/api/flights/search?${query}`);
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível carregar a próxima página.");
-      const next: SearchPage = payload.data;
-      setResults((current) => {
-        if (!current || current.offerRequestId !== offerRequestId || current.pageIndex !== pageIndex) return current;
-        const ids = new Set(current.pages.flatMap(({ offers }) => offers.map(({ id }) => id)));
-        const page = {
-          offers: next.offers.filter(({ id }) => !ids.has(id)),
-          nextCursor: current.pages.some((loaded) => loaded.nextCursor === next.nextCursor) ? null : next.nextCursor,
-        };
-        return { ...current, pages: [...current.pages, page], pageIndex: target };
-      });
-    } catch (cause) {
-      setPageError(cause instanceof Error ? cause.message : "Não foi possível carregar a próxima página.");
-    } finally {
-      setLoadingMore(false);
-    }
+    startTransition(() => router.push(`/flights/results?${params}`));
   }
 
   return (
@@ -225,7 +207,7 @@ export function FlightSearch() {
                 }}>Concluir</button>
               </div>
             </details>
-            <button disabled={loading || loadingMore} className="min-h-14 rounded-2xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60">{loading ? "A pesquisar…" : "Pesquisar voos"}</button>
+            <button disabled={navigating} className="min-h-14 rounded-2xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60">{navigating ? "A abrir resultados…" : "Pesquisar voos"}</button>
           </div>
           <div className="mt-4 flex flex-wrap items-start gap-2">
             <label className={quickFilter}><input type="checkbox" checked={directOnly} onChange={(event) => setDirectOnly(event.target.checked)} /> Voos directos</label>
@@ -241,27 +223,144 @@ export function FlightSearch() {
                   }} className={field}>
                     <option value="0">Sem ligações</option><option value="1">Até 1 ligação</option><option value="2">Até 2 ligações</option>
                   </select></label>
-                  <label className={label}>Ordenar por<select name="sort" defaultValue="total_amount" className={field}>
+                  <label className={label}>Ordenar por<select name="sort" defaultValue={criteria.sort} className={field}>
                     <option value="total_amount">Menor preço</option><option value="total_duration">Menor duração</option>
                   </select></label>
                 </div>
                 <p className="mt-4 text-sm text-slate-600">Horários locais de cada aeroporto</p>
                 <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                  <TimeFilters direction="outbound" title="Ida" />
-                  {roundTrip && <TimeFilters direction="inbound" title="Regresso" />}
+                  <TimeFilters direction="outbound" title="Ida" saved={saved} />
+                  {roundTrip && <TimeFilters direction="inbound" title="Regresso" saved={saved} />}
                 </div>
               </div>
             </details>
           </div>
         </form>
         {error && <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
+      </div>
+    </main>
+  );
+}
+
+export function FlightSearchResults() {
+  const query = useSearchParams().toString();
+  return <SearchResultsPage key={query} query={query} />;
+}
+
+function SearchResultsPage({ query }: { query: string }) {
+  const [results, setResults] = useState<SearchResults | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState("");
+  const criteria = searchCriteria(new URLSearchParams(query));
+  const validRoute = iataCode.test(criteria.origin) && iataCode.test(criteria.destination) && isoDate.test(criteria.departDate);
+
+  useEffect(() => {
+    if (!validRoute) return;
+    const params = new URLSearchParams(query);
+    const search = searchCriteria(params);
+    const controller = new AbortController();
+    const task = window.setTimeout(async () => {
+      try {
+        const response = await fetch("/api/flights/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(search),
+          signal: controller.signal,
+        });
+        const payload = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível pesquisar voos.");
+        const { offerRequestId, testMode, offers, nextCursor }: InitialSearchPage = payload.data;
+        setResults({
+          offerRequestId, testMode, pages: [{ offers, nextCursor }], pageIndex: 0,
+          maxConnections: search.maxConnections, sort: search.sort, checkedBag: params.get("checkedBag") === "1",
+        });
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Não foi possível pesquisar voos.");
+      }
+    }, 0);
+    return () => { window.clearTimeout(task); controller.abort(); };
+  }, [attempt, query, validRoute]);
+
+  async function changePage(direction: -1 | 1) {
+    if (!results || loadingMore) return;
+    const { offerRequestId, pageIndex, pages, maxConnections, sort } = results;
+    const target = pageIndex + direction;
+    if (target < 0) return;
+    setPageError("");
+    if (pages[target]) {
+      setResults({ ...results, pageIndex: target });
+      return;
+    }
+
+    const cursor = pages[pageIndex].nextCursor;
+    if (!cursor) return;
+    setLoadingMore(true);
+    try {
+      const query = new URLSearchParams({ offerRequestId, cursor, maxConnections: String(maxConnections), sort });
+      const response = await fetch(`/api/flights/search?${query}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível carregar a próxima página.");
+      const next: SearchPage = payload.data;
+      setResults((current) => {
+        if (!current || current.offerRequestId !== offerRequestId || current.pageIndex !== pageIndex) return current;
+        const ids = new Set(current.pages.flatMap(({ offers }) => offers.map(({ id }) => id)));
+        const page = {
+          offers: next.offers.filter(({ id }) => !ids.has(id)),
+          nextCursor: current.pages.some((loaded) => loaded.nextCursor === next.nextCursor) ? null : next.nextCursor,
+        };
+        return { ...current, pages: [...current.pages, page], pageIndex: target };
+      });
+    } catch (cause) {
+      setPageError(cause instanceof Error ? cause.message : "Não foi possível carregar a próxima página.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+
+  const travelerCount = criteria.adults + criteria.ages.length;
+  return (
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      <div className="border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-6xl px-4 py-5 sm:px-8">
+          <Link href="/" className="text-lg font-bold text-blue-800">FlySmart</Link>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                {validRoute ? `${criteria.origin} → ${criteria.destination}` : "Resultados de voos"}
+              </h1>
+              {validRoute && <p className="mt-1 text-sm text-slate-600">
+                {dateLabel(criteria.departDate)}{criteria.returnDate && ` – ${dateLabel(criteria.returnDate)}`} · {travelerCount} {travelerCount === 1 ? "viajante" : "viajantes"} · {cabinClasses[criteria.cabinClass]}
+              </p>}
+            </div>
+            <Link href={validRoute ? `/flights?${query}` : "/flights"} className="rounded-xl border border-blue-700 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50">
+              {validRoute ? "Alterar pesquisa" : "Pesquisar voos"}
+            </Link>
+          </div>
+        </div>
+      </div>
+      <div className="mx-auto max-w-6xl px-4 pb-12 sm:px-8">
+        {!validRoute && <p className="mt-6 text-slate-700">Indique a origem, o destino e a data para consultar os voos.</p>}
+        {validRoute && !results && !error && <p role="status" className="mt-6 rounded-xl border border-slate-200 bg-white p-4">A pesquisar voos…</p>}
+        {error && <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">
+          <p role="alert">{error}</p>
+          <button type="button" className="mt-2 text-sm font-semibold underline" onClick={() => { setError(""); setAttempt(attempt + 1); }}>Tentar novamente</button>
+        </div>}
         {results && <FlightResults key={results.offerRequestId} results={results} changePage={changePage} loadingMore={loadingMore} pageError={pageError} />}
       </div>
     </main>
   );
 }
 
-function timeFilters(form: FormData, direction: "outbound" | "inbound"): FlightTimes | undefined {
+function dateLabel(value: string) {
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
+}
+
+function timeFilters(form: URLSearchParams, direction: "outbound" | "inbound"): FlightTimes | undefined {
   function range(event: "departure" | "arrival") {
     const from = String(form.get(`${direction}-${event}-from`) ?? "");
     const to = String(form.get(`${direction}-${event}-to`) ?? "");
@@ -272,14 +371,14 @@ function timeFilters(form: FormData, direction: "outbound" | "inbound"): FlightT
   return departure || arrival ? { departure, arrival } : undefined;
 }
 
-function TimeFilters({ direction, title }: { direction: "outbound" | "inbound"; title: string }) {
+function TimeFilters({ direction, title, saved }: { direction: "outbound" | "inbound"; title: string; saved: URLSearchParams }) {
   return (
     <fieldset className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
       <legend className="px-1 text-sm font-semibold">{title}</legend>
-      <label className={label}>Partida a partir de<input type="time" name={`${direction}-departure-from`} className={field} /></label>
-      <label className={label}>Partida até<input type="time" name={`${direction}-departure-to`} className={field} /></label>
-      <label className={label}>Chegada a partir de<input type="time" name={`${direction}-arrival-from`} className={field} /></label>
-      <label className={label}>Chegada até<input type="time" name={`${direction}-arrival-to`} className={field} /></label>
+      <label className={label}>Partida a partir de<input type="time" name={`${direction}-departure-from`} defaultValue={saved.get(`${direction}-departure-from`) ?? undefined} className={field} /></label>
+      <label className={label}>Partida até<input type="time" name={`${direction}-departure-to`} defaultValue={saved.get(`${direction}-departure-to`) ?? undefined} className={field} /></label>
+      <label className={label}>Chegada a partir de<input type="time" name={`${direction}-arrival-from`} defaultValue={saved.get(`${direction}-arrival-from`) ?? undefined} className={field} /></label>
+      <label className={label}>Chegada até<input type="time" name={`${direction}-arrival-to`} defaultValue={saved.get(`${direction}-arrival-to`) ?? undefined} className={field} /></label>
     </fieldset>
   );
 }
