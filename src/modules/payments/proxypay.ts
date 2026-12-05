@@ -62,14 +62,17 @@ export function createProxyPaySandboxClient(apiKey: string, request: typeof fetc
       return result.data;
     },
 
-    async registerReference(input: { referenceId: number; bookingReference: string; amount: string; expiresAt: Date }) {
+    async registerReference(input: { referenceId: number; bookingReference: string; amount: string; expiresAt: Date; callbackUrl?: string }) {
       const referenceId = referenceIdSchema.parse(input.referenceId);
       const amount = amountSchema.parse(input.amount);
       if (!(input.expiresAt.getTime() > Date.now())) throw new Error("O prazo da referência já terminou.");
       const response = await send(`/references/${referenceId}`, "PUT", {
         amount: formatAmount(amount),
         end_datetime: input.expiresAt.toISOString(),
-        custom_fields: { flysmart_reference: input.bookingReference },
+        custom_fields: {
+          flysmart_reference: input.bookingReference,
+          ...(input.callbackUrl ? { callback_url: input.callbackUrl } : {}),
+        },
       });
       if (response.status !== 204) throw new Error("A ProxyPay não confirmou o registo da referência.");
     },
