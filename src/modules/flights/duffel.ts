@@ -2,6 +2,11 @@ import "server-only";
 import { env } from "@/lib/env";
 
 const API = "https://api.duffel.com";
+const pageSize = 20;
+
+export type OfferSort = "total_amount" | "total_duration";
+type TimeRange = { from: string; to: string };
+export type FlightTimes = { departure?: TimeRange; arrival?: TimeRange };
 
 export type FlightSearchInput = {
   origin: string;
@@ -10,6 +15,10 @@ export type FlightSearchInput = {
   returnDate?: string;
   adults: number;
   ages: number[];
+  maxConnections: number;
+  sort: OfferSort;
+  outboundTimes?: FlightTimes;
+  inboundTimes?: FlightTimes;
   cabinClass: "economy" | "premium_economy" | "business" | "first";
 };
 
@@ -24,6 +33,7 @@ export type FlightSlice = {
     operating_carrier?: Carrier;
     marketing_carrier?: Carrier;
     marketing_carrier_flight_number?: string;
+    stops?: { airport: Place }[] | null;
   }[];
 };
 
@@ -74,7 +84,7 @@ export class DuffelError extends Error {
   }
 }
 
-async function duffel<T>(path: string, init?: RequestInit): Promise<{ data: T }> {
+async function duffel<T>(path: string, init?: RequestInit): Promise<{ data: T; meta?: { after?: string | null } }> {
   if (!env.DUFFEL_ACCESS_TOKEN) throw new Error("Duffel ainda não foi configurado.");
   const response = await fetch(`${API}${path}`, {
     ...init,
@@ -88,7 +98,7 @@ async function duffel<T>(path: string, init?: RequestInit): Promise<{ data: T }>
     signal: AbortSignal.timeout(25_000),
   });
   if (!response.ok) throw new DuffelError(response.status);
-  return await response.json() as { data: T };
+  return await response.json() as { data: T; meta?: { after?: string | null } };
 }
 
 export function searchAirports(query: string) {
@@ -97,20 +107,42 @@ export function searchAirports(query: string) {
   );
 }
 
+export async function listOffers(offerRequestId: string, options: { maxConnections: number; sort: OfferSort; cursor?: string }) {
+  const query = new URLSearchParams({
+    offer_request_id: offerRequestId,
+    sort: options.sort,
+    max_connections: String(options.maxConnections),
+    limit: String(pageSize),
+  });
+  if (options.cursor) query.set("after", options.cursor);
+  const result = await duffel<DuffelOffer[]>(`/air/offers?${query}`);
+  const after = result.meta?.after;
+  return { offers: result.data, nextCursor: after && after !== options.cursor ? after : null };
+}
+
+function searchSlice(origin: string, destination: string, date: string, times?: FlightTimes) {
+  return {
+    origin, destination, departure_date: date,
+    departure_time: times?.departure,
+    arrival_time: times?.arrival,
+  };
+}
+
 export async function createOfferRequest(input: FlightSearchInput) {
-  const slices = [{ origin: input.origin, destination: input.destination, departure_date: input.departDate }];
-  if (input.returnDate) slices.push({ origin: input.destination, destination: input.origin, departure_date: input.returnDate });
+  const slices = [searchSlice(input.origin, input.destination, input.departDate, input.outboundTimes)];
+  if (input.returnDate) slices.push(searchSlice(input.destination, input.origin, input.returnDate, input.inboundTimes));
   const passengers = [
     ...Array.from({ length: input.adults }, () => ({ type: "adult" })),
     ...input.ages.map((age) => ({ age })),
   ];
-  const request = await duffel<{ id: string; live_mode: boolean; passengers: { id: string }[] }>("/air/offer_requests?return_offers=false&supplier_timeout=15000", {
+  const supplierTimeout = process.env.DUFFEL_SEARCH_SUPPLIER_TIMEOUT_MS === "15000" ? 15_000 : 20_000;
+  const request = await duffel<{ id: string; live_mode: boolean; passengers: { id: string }[] }>(`/air/offer_requests?return_offers=false&supplier_timeout=${supplierTimeout}`, {
     method: "POST",
-    body: JSON.stringify({ data: { slices, passengers, cabin_class: input.cabinClass } }),
+    body: JSON.stringify({ data: {
+      slices, passengers, cabin_class: input.cabinClass, max_connections: input.maxConnections,
+    } }),
   });
-  const query = new URLSearchParams({ offer_request_id: request.data.id, sort: "total_amount", limit: "50" });
-  const offers = await duffel<DuffelOffer[]>(`/air/offers?${query}`);
-  return { ...request.data, offers: offers.data };
+  return { ...request.data, ...await listOffers(request.data.id, input) };
 }
 
 export async function getOffer(offerId: string) {

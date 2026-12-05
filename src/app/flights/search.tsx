@@ -2,29 +2,44 @@
 
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useState } from "react";
 import Link from "next/link";
-import type { DuffelOffer } from "@/modules/flights/duffel";
+import type { DuffelOffer, FlightTimes, OfferSort } from "@/modules/flights/duffel";
 
 const field = "rounded-lg border border-slate-300 p-3";
 const label = "grid gap-1 text-sm font-medium";
 
+type SearchPage = { offers: DuffelOffer[]; nextCursor: string | null };
+type SearchResults = SearchPage & {
+  offerRequestId: string;
+  testMode: boolean;
+  maxConnections: number;
+  sort: OfferSort;
+};
+
 export function FlightSearch() {
   const [departure, setDeparture] = useState("");
+  const [returnDate, setReturnDate] = useState("");
   const [ages, setAges] = useState<number[]>([]);
-  const [results, setResults] = useState<{ offers: DuffelOffer[]; testMode: boolean } | null>(null);
+  const [results, setResults] = useState<SearchResults | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loading || loadingMore) return;
     const form = new FormData(event.currentTarget);
     const origin = String(form.get("origin") ?? "");
     const destination = String(form.get("destination") ?? "");
     setError("");
+    setPageError("");
     setResults(null);
     if (!origin || !destination) {
       setError("Seleccione uma sugestão de partida e chegada ou indique os códigos IATA.");
       return;
     }
+    const maxConnections = Number(form.get("maxConnections"));
+    const sort = form.get("sort") === "total_duration" ? "total_duration" : "total_amount";
     setLoading(true);
     try {
       const response = await fetch("/api/flights/search", {
@@ -38,15 +53,42 @@ export function FlightSearch() {
           adults: Number(form.get("adults")),
           ages,
           cabinClass: form.get("cabinClass"),
+          maxConnections,
+          sort,
+          outboundTimes: timeFilters(form, "outbound"),
+          inboundTimes: returnDate ? timeFilters(form, "inbound") : undefined,
         }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível pesquisar voos.");
-      setResults(payload.data);
+      setResults({ ...payload.data, maxConnections, sort });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ocorreu um erro inesperado.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadMore() {
+    if (!results?.nextCursor || loading || loadingMore) return;
+    const { offerRequestId, nextCursor, maxConnections, sort } = results;
+    setLoadingMore(true);
+    setPageError("");
+    try {
+      const query = new URLSearchParams({ offerRequestId, cursor: nextCursor, maxConnections: String(maxConnections), sort });
+      const response = await fetch(`/api/flights/search?${query}`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível carregar mais voos.");
+      const next: SearchPage = payload.data;
+      setResults((current) => {
+        if (!current || current.offerRequestId !== offerRequestId || current.nextCursor !== nextCursor) return current;
+        const ids = new Set(current.offers.map((offer) => offer.id));
+        return { ...current, offers: [...current.offers, ...next.offers.filter((offer) => !ids.has(offer.id))], nextCursor: next.nextCursor };
+      });
+    } catch (cause) {
+      setPageError(cause instanceof Error ? cause.message : "Não foi possível carregar mais voos.");
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -62,23 +104,62 @@ export function FlightSearch() {
           <PlaceInput name="origin" title="Aeroporto de partida" placeholder="Luanda ou LAD" />
           <PlaceInput name="destination" title="Aeroporto de chegada" placeholder="Lisboa ou LIS" />
           <label className={label}>Data de partida<input name="departDate" required type="date" value={departure} onChange={(event) => setDeparture(event.target.value)} className={field} /></label>
-          <label className={label}>Regresso (opcional)<input name="returnDate" min={departure} type="date" className={field} /></label>
+          <label className={label}>Regresso (opcional)<input name="returnDate" min={departure} type="date" value={returnDate} onChange={(event) => setReturnDate(event.target.value)} className={field} /></label>
           <label className={label}>Adultos<select name="adults" defaultValue="1" className={field}>{Array.from({ length: 9 }, (_, i) => i + 1).map((n) => <option key={n}>{n}</option>)}</select></label>
           <label className={label}>Menores de 18 anos<select value={ages.length} className={field} onChange={(event) => setAges(Array.from({ length: Number(event.target.value) }, (_, i) => ages[i] ?? 5))}>{Array.from({ length: 9 }, (_, i) => <option key={i}>{i}</option>)}</select></label>
           <label className={label}>Classe<select name="cabinClass" className={field} defaultValue="economy"><option value="economy">Económica</option><option value="premium_economy">Económica premium</option><option value="business">Executiva</option><option value="first">Primeira classe</option></select></label>
           {ages.map((age, i) => <label className={label} key={i}>Idade no último voo · menor {i + 1}<select className={field} value={age} onChange={(event) => setAges(ages.map((current, index) => index === i ? Number(event.target.value) : current))}>{Array.from({ length: 18 }, (_, value) => <option key={value}>{value}</option>)}</select></label>)}
-          <button disabled={loading} className="mt-auto rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white disabled:opacity-60">{loading ? "A pesquisar…" : "Pesquisar"}</button>
+          <label className={label}>Ligações<select name="maxConnections" defaultValue="1" className={field}>
+            <option value="0">Sem ligações</option><option value="1">Até 1 ligação</option><option value="2">Até 2 ligações</option>
+          </select></label>
+          <label className={label}>Ordenar por<select name="sort" defaultValue="total_amount" className={field}>
+            <option value="total_amount">Menor preço</option><option value="total_duration">Menor duração</option>
+          </select></label>
+          <details className="rounded-lg border border-slate-200 p-3 sm:col-span-2 lg:col-span-4">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-700">Filtros de horário</summary>
+            <p className="mt-3 text-sm text-slate-600">Horas locais de cada aeroporto.</p>
+            <div className="mt-3 grid gap-4 lg:grid-cols-2">
+              <TimeFilters direction="outbound" title="Ida" />
+              {returnDate && <TimeFilters direction="inbound" title="Regresso" />}
+            </div>
+          </details>
+          <button disabled={loading || loadingMore} className="mt-auto rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white disabled:opacity-60">{loading ? "A pesquisar…" : "Pesquisar"}</button>
         </form>
         {error && <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
         {results && (
           <section className="mt-8" aria-live="polite">
-            <h2 className="text-xl font-bold">{results.offers.length ? `${results.offers.length} opções encontradas` : "Não foram encontrados voos para esta pesquisa."}</h2>
+            <h2 className="text-xl font-bold">{results.offers.length ? `${results.offers.length} ${results.offers.length === 1 ? "opção apresentada" : "opções apresentadas"}` : results.nextCursor ? "Há mais ofertas para consultar" : "Não foram encontrados voos para esta pesquisa."}</h2>
             {results.testMode && <p className="mt-2 text-sm font-medium text-amber-800">Resultados do ambiente de teste da Duffel.</p>}
             <div className="mt-4 grid gap-4">{results.offers.map((offer) => <OfferCard key={offer.id} offer={offer} />)}</div>
+            {pageError && <p role="alert" className="mt-4 text-sm text-red-800">{pageError}</p>}
+            {results.nextCursor && <button type="button" onClick={loadMore} disabled={loadingMore} className="mt-5 rounded-lg border border-blue-700 px-4 py-2 font-semibold text-blue-700 disabled:opacity-60">{loadingMore ? "A carregar…" : "Ver mais voos"}</button>}
           </section>
         )}
       </div>
     </main>
+  );
+}
+
+function timeFilters(form: FormData, direction: "outbound" | "inbound"): FlightTimes | undefined {
+  function range(event: "departure" | "arrival") {
+    const from = String(form.get(`${direction}-${event}-from`) ?? "");
+    const to = String(form.get(`${direction}-${event}-to`) ?? "");
+    return from || to ? { from: from || "00:00", to: to || "23:59" } : undefined;
+  }
+  const departure = range("departure");
+  const arrival = range("arrival");
+  return departure || arrival ? { departure, arrival } : undefined;
+}
+
+function TimeFilters({ direction, title }: { direction: "outbound" | "inbound"; title: string }) {
+  return (
+    <fieldset className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
+      <legend className="px-1 text-sm font-semibold">{title}</legend>
+      <label className={label}>Partida a partir de<input type="time" name={`${direction}-departure-from`} className={field} /></label>
+      <label className={label}>Partida até<input type="time" name={`${direction}-departure-to`} className={field} /></label>
+      <label className={label}>Chegada a partir de<input type="time" name={`${direction}-arrival-from`} className={field} /></label>
+      <label className={label}>Chegada até<input type="time" name={`${direction}-arrival-to`} className={field} /></label>
+    </fieldset>
   );
 }
 
@@ -211,7 +292,12 @@ function OfferCard({ offer }: { offer: DuffelOffer }) {
             const first = segments[0];
             const last = segments.at(-1);
             if (!first || !last) return null;
-            return <p key={i} className="mt-2 text-sm text-slate-600">{first.origin.iata_code} → {last.destination.iata_code} · {first.departing_at.replace("T", " ").slice(0, 16)} · {segments.length > 1 ? `${segments.length - 1} escala(s)` : "Directo"}</p>;
+            const connections = segments.length - 1;
+            const stops = segments.reduce((count, segment) => count + (segment.stops?.length ?? 0), 0);
+            const connectionLabel = connections === 1 ? "1 ligação" : `${connections} ligações`;
+            const stopLabel = stops === 1 ? "1 paragem intermédia" : `${stops} paragens intermédias`;
+            const notes = [connections ? connectionLabel : null, stops ? stopLabel : null].filter(Boolean);
+            return <p key={i} className="mt-2 text-sm text-slate-600">{first.origin.iata_code} → {last.destination.iata_code} · {first.departing_at.replace("T", " ").slice(0, 16)} · {notes.join(" · ") || "Directo"}</p>;
           })}
           <p className="mt-2 text-sm text-slate-600">{offer.payment_requirements?.requires_instant_payment === false ? "Aceita pré-reserva" : "Condições confirmadas na selecção"}</p>
         </div>
