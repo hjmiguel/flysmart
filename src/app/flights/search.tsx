@@ -1,7 +1,8 @@
 "use client";
 
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import type { DuffelOffer, FlightTimes, OfferSort } from "@/modules/flights/duffel";
 import { BaggageLine, FareConditions, FlightItinerary, flightDuration, includedBags } from "./offer-details";
 
@@ -17,9 +18,10 @@ const cabinClasses = { economy: "Económica", premium_economy: "Económica premi
 type CabinClass = keyof typeof cabinClasses;
 
 type SearchPage = { offers: DuffelOffer[]; nextCursor: string | null };
-type SearchResults = SearchPage & {
-  offerRequestId: string;
-  testMode: boolean;
+type InitialSearchPage = SearchPage & { offerRequestId: string; testMode: boolean };
+type SearchResults = Pick<InitialSearchPage, "offerRequestId" | "testMode"> & {
+  pages: SearchPage[];
+  pageIndex: number;
   maxConnections: number;
   sort: OfferSort;
   checkedBag: boolean;
@@ -93,7 +95,8 @@ export function FlightSearch() {
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível pesquisar voos.");
-      setResults({ ...payload.data, maxConnections, sort, checkedBag });
+      const { offerRequestId, testMode, offers, nextCursor }: InitialSearchPage = payload.data;
+      setResults({ offerRequestId, testMode, pages: [{ offers, nextCursor }], pageIndex: 0, maxConnections, sort, checkedBag });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Ocorreu um erro inesperado.");
     } finally {
@@ -101,24 +104,37 @@ export function FlightSearch() {
     }
   }
 
-  async function loadMore() {
-    if (!results?.nextCursor || loading || loadingMore) return;
-    const { offerRequestId, nextCursor, maxConnections, sort } = results;
-    setLoadingMore(true);
+  async function changePage(direction: -1 | 1) {
+    if (!results || loading || loadingMore) return;
+    const { offerRequestId, pageIndex, pages, maxConnections, sort } = results;
+    const target = pageIndex + direction;
+    if (target < 0) return;
     setPageError("");
+    if (pages[target]) {
+      setResults({ ...results, pageIndex: target });
+      return;
+    }
+
+    const cursor = pages[pageIndex].nextCursor;
+    if (!cursor) return;
+    setLoadingMore(true);
     try {
-      const query = new URLSearchParams({ offerRequestId, cursor: nextCursor, maxConnections: String(maxConnections), sort });
+      const query = new URLSearchParams({ offerRequestId, cursor, maxConnections: String(maxConnections), sort });
       const response = await fetch(`/api/flights/search?${query}`);
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível carregar mais voos.");
+      if (!response.ok) throw new Error(payload.error?.message ?? "Não foi possível carregar a próxima página.");
       const next: SearchPage = payload.data;
       setResults((current) => {
-        if (!current || current.offerRequestId !== offerRequestId || current.nextCursor !== nextCursor) return current;
-        const ids = new Set(current.offers.map((offer) => offer.id));
-        return { ...current, offers: [...current.offers, ...next.offers.filter((offer) => !ids.has(offer.id))], nextCursor: next.nextCursor };
+        if (!current || current.offerRequestId !== offerRequestId || current.pageIndex !== pageIndex) return current;
+        const ids = new Set(current.pages.flatMap(({ offers }) => offers.map(({ id }) => id)));
+        const page = {
+          offers: next.offers.filter(({ id }) => !ids.has(id)),
+          nextCursor: current.pages.some((loaded) => loaded.nextCursor === next.nextCursor) ? null : next.nextCursor,
+        };
+        return { ...current, pages: [...current.pages, page], pageIndex: target };
       });
     } catch (cause) {
-      setPageError(cause instanceof Error ? cause.message : "Não foi possível carregar mais voos.");
+      setPageError(cause instanceof Error ? cause.message : "Não foi possível carregar a próxima página.");
     } finally {
       setLoadingMore(false);
     }
@@ -239,7 +255,7 @@ export function FlightSearch() {
           </div>
         </form>
         {error && <p role="alert" className="mt-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>}
-        {results && <FlightResults key={results.offerRequestId} results={results} loadMore={loadMore} loadingMore={loadingMore} pageError={pageError} />}
+        {results && <FlightResults key={results.offerRequestId} results={results} changePage={changePage} loadingMore={loadingMore} pageError={pageError} />}
       </div>
     </main>
   );
@@ -385,9 +401,9 @@ function PlaceInput({ name, title, caption, placeholder, place, onChange }: { na
   );
 }
 
-function FlightResults({ results, loadMore, loadingMore, pageError }: {
+function FlightResults({ results, changePage, loadingMore, pageError }: {
   results: SearchResults;
-  loadMore: () => void;
+  changePage: (direction: -1 | 1) => void;
   loadingMore: boolean;
   pageError: string;
 }) {
@@ -398,10 +414,23 @@ function FlightResults({ results, loadMore, loadingMore, pageError }: {
   const [maximum, setMaximum] = useState("");
   const [order, setOrder] = useState("provider");
   const [currency, setCurrency] = useState("");
-  const airlines = [...new Set(results.offers.map((offer) => offer.owner?.name).filter(Boolean))].sort();
-  const currencies = [...new Set(results.offers.map((offer) => offer.total_currency))].sort();
+  const { pages, pageIndex } = results;
+  const page = pages[pageIndex];
+  const hasPrevious = pageIndex > 0;
+  const hasNext = Boolean(pages[pageIndex + 1] || page.nextCursor);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousIndex = useRef(pageIndex);
+
+  useEffect(() => {
+    if (previousIndex.current !== pageIndex) heading.current?.focus();
+    previousIndex.current = pageIndex;
+  }, [pageIndex]);
+
+  const loadedOffers = pages.flatMap(({ offers }) => offers);
+  const airlines = [...new Set(loadedOffers.map((offer) => offer.owner?.name).filter(Boolean))].sort();
+  const currencies = [...new Set(loadedOffers.map((offer) => offer.total_currency))].sort();
   const priceCurrency = currencies.length === 1 ? currencies[0] : currency;
-  const visible = results.offers.filter((offer) => {
+  const visible = page.offers.filter((offer) => {
     const price = Number(offer.total_amount);
     return (!selectedAirlines.length || selectedAirlines.includes(offer.owner?.name))
       && (connections === "" || Math.max(...offer.slices.map(({ segments }) => segments.length - 1)) === Number(connections))
@@ -413,9 +442,9 @@ function FlightResults({ results, loadMore, loadingMore, pageError }: {
     visible.sort((a, b) => (Number(a.total_amount) - Number(b.total_amount)) * (order === "highest" ? -1 : 1));
   }
   return <section className="mt-8 grid gap-5 lg:grid-cols-[15rem_minmax(0,1fr)]" aria-label="Resultados da pesquisa">
-    {!!results.offers.length && <aside className="grid content-start gap-4 rounded-2xl border border-slate-200 bg-white p-4">
+    {!!loadedOffers.length && <aside className="grid content-start gap-4 rounded-2xl border border-slate-200 bg-white p-4">
       <h2 className="font-semibold">Filtrar resultados</h2>
-      <p className="text-xs text-slate-600">Filtros aplicados aos voos carregados.</p>
+      <p className="text-xs text-slate-600">Filtros aplicados à página actual.</p>
       <label className={label}>Ligações por sentido<select className={field} value={connections} onChange={(event) => setConnections(event.target.value)}>
         <option value="">Todas</option>{Array.from({ length: results.maxConnections + 1 }, (_, i) => <option key={i} value={i}>{i === 0 ? "Sem ligações" : i === 1 ? "1 ligação" : `${i} ligações`}</option>)}
       </select></label>
@@ -438,17 +467,33 @@ function FlightResults({ results, loadMore, loadingMore, pageError }: {
     </aside>}
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <h2 aria-live="polite" className="text-xl font-bold">{visible.length ? `${visible.length} ${visible.length === 1 ? "opção apresentada" : "opções apresentadas"}` : results.offers.length ? "Nenhum voo com estes filtros." : results.nextCursor ? "Há mais ofertas para consultar" : "Não foram encontrados voos para esta pesquisa."}</h2>
-        {priceCurrency && <label className={label}>Ordenar resultados carregados<select className={field} value={order} onChange={(event) => setOrder(event.target.value)}>
+        <h2 ref={heading} tabIndex={-1} aria-live="polite" className="text-xl font-bold">{visible.length ? `${visible.length} ${visible.length === 1 ? "opção apresentada" : "opções apresentadas"}` : page.offers.length ? "Nenhum voo com estes filtros nesta página." : hasPrevious || hasNext ? "Sem ofertas disponíveis nesta página." : "Não foram encontrados voos para esta pesquisa."}</h2>
+        {priceCurrency && <label className={label}>Ordenar nesta página<select className={field} value={order} onChange={(event) => setOrder(event.target.value)}>
           <option value="provider">Ordem da pesquisa</option><option value="lowest">Menor preço</option><option value="highest">Maior preço</option>
         </select></label>}
       </div>
       {results.testMode && <p className="mt-2 text-sm font-medium text-amber-800">Resultados do ambiente de teste da Duffel.</p>}
       <div className="mt-4 grid gap-4">{visible.map((offer) => <OfferCard key={offer.id} offer={offer} />)}</div>
       {pageError && <p role="alert" className="mt-4 text-sm text-red-800">{pageError}</p>}
-      {results.nextCursor && <button type="button" onClick={loadMore} disabled={loadingMore} className="mt-5 rounded-lg border border-blue-700 px-4 py-2 font-semibold text-blue-700 disabled:opacity-60">{loadingMore ? "A carregar…" : "Ver mais voos"}</button>}
+      {(hasPrevious || hasNext) && <nav aria-label="Paginação dos voos" className="mt-5 flex flex-wrap items-center gap-3 text-sm">
+        <button type="button" onClick={() => changePage(-1)} disabled={!hasPrevious || loadingMore} className="rounded-lg border border-blue-700 px-3 py-2 font-semibold text-blue-700 disabled:opacity-50">Anterior</button>
+        <span aria-current="page" className="px-1 font-semibold">Página {pageIndex + 1}</span>
+        <button type="button" onClick={() => changePage(1)} disabled={!hasNext || loadingMore} className="rounded-lg border border-blue-700 px-3 py-2 font-semibold text-blue-700 disabled:opacity-50">{loadingMore ? "A carregar…" : "Seguinte"}</button>
+      </nav>}
     </div>
   </section>;
+}
+
+function AirlineLogo({ airline }: { airline?: DuffelOffer["owner"] }) {
+  const [failedLogo, setFailedLogo] = useState<string>();
+  const logo = airline?.logo_symbol_url;
+  const fallback = airline?.iata_code || airline?.name?.trim().slice(0, 2).toUpperCase() || "✈";
+
+  return <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-600">
+    {logo && logo !== failedLogo && /^https:\/\/assets\.duffel\.com\/img\/airlines\//.test(logo)
+      ? <Image src={logo} alt="" width={28} height={28} unoptimized referrerPolicy="no-referrer" className="size-7 object-contain" onError={() => setFailedLogo(logo)} />
+      : fallback}
+  </span>;
 }
 
 function OfferCard({ offer }: { offer: DuffelOffer }) {
@@ -456,7 +501,10 @@ function OfferCard({ offer }: { offer: DuffelOffer }) {
     <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <p className="font-semibold">{offer.owner?.name ?? "Companhia aérea"}</p>
+          <div className="flex items-center gap-2.5">
+            <AirlineLogo airline={offer.owner} />
+            <p className="font-semibold">{offer.owner?.name ?? "Companhia aérea"}</p>
+          </div>
           {offer.slices.map((slice, i) => {
             const { segments, duration } = slice;
             const first = segments[0];
