@@ -3,7 +3,7 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useState } from "react";
 import Link from "next/link";
 import type { DuffelOffer, FlightTimes, OfferSort } from "@/modules/flights/duffel";
-import { FareConditions, FlightItinerary, flightDuration } from "./offer-details";
+import { BaggageLine, FareConditions, FlightItinerary, flightDuration, includedBags } from "./offer-details";
 
 const field = "min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-slate-900";
 const label = "grid gap-1 text-sm font-medium";
@@ -327,6 +327,7 @@ function FlightResults({ results, loadMore, loadingMore, pageError }: {
 }) {
   const [selectedAirlines, setSelectedAirlines] = useState<string[]>([]);
   const [connections, setConnections] = useState("");
+  const [checkedBag, setCheckedBag] = useState(false);
   const [minimum, setMinimum] = useState("");
   const [maximum, setMaximum] = useState("");
   const [order, setOrder] = useState("provider");
@@ -338,6 +339,7 @@ function FlightResults({ results, loadMore, loadingMore, pageError }: {
     const price = Number(offer.total_amount);
     return (!selectedAirlines.length || selectedAirlines.includes(offer.owner?.name))
       && (connections === "" || Math.max(...offer.slices.map(({ segments }) => segments.length - 1)) === Number(connections))
+      && (!checkedBag || (offer.slices.length > 0 && offer.slices.every((slice) => includedBags(slice, offer.passengers.length, "checked").minimum > 0)))
       && (!currency || offer.total_currency === currency)
       && (!priceCurrency || ((!minimum || price >= Number(minimum)) && (!maximum || price <= Number(maximum))));
   });
@@ -351,6 +353,10 @@ function FlightResults({ results, loadMore, loadingMore, pageError }: {
       <label className={label}>Ligações por sentido<select className={field} value={connections} onChange={(event) => setConnections(event.target.value)}>
         <option value="">Todas</option>{Array.from({ length: results.maxConnections + 1 }, (_, i) => <option key={i} value={i}>{i === 0 ? "Sem ligações" : i === 1 ? "1 ligação" : `${i} ligações`}</option>)}
       </select></label>
+      <label className="flex items-start gap-2 text-sm font-medium">
+        <input className="mt-1" type="checkbox" checked={checkedBag} onChange={(event) => setCheckedBag(event.target.checked)} />
+        <span>Bagagem de porão incluída<span className="mt-1 block text-xs font-normal text-slate-600">Para todos os viajantes em todos os voos.</span></span>
+      </label>
       {currencies.length > 1 && <label className={label}>Moeda<select className={field} value={currency} onChange={(event) => { setCurrency(event.target.value); setMinimum(""); setMaximum(""); }}>
         <option value="">Todas</option>{currencies.map((code) => <option key={code}>{code}</option>)}
       </select></label>}
@@ -385,7 +391,8 @@ function OfferCard({ offer }: { offer: DuffelOffer }) {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <p className="font-semibold">{offer.owner?.name ?? "Companhia aérea"}</p>
-          {offer.slices.map(({ segments, duration }, i) => {
+          {offer.slices.map((slice, i) => {
+            const { segments, duration } = slice;
             const first = segments[0];
             const last = segments.at(-1);
             if (!first || !last) return null;
@@ -395,6 +402,7 @@ function OfferCard({ offer }: { offer: DuffelOffer }) {
             return <div key={i} className="mt-2 text-sm text-slate-700">
               <p className="font-semibold">{first.origin.iata_code} {first.departing_at.slice(11, 16)} → {last.destination.iata_code} {last.arriving_at.slice(11, 16)}</p>
               <p>{[first.departing_at.slice(0, 10), flightDuration(duration), notes.join(" · ") || "Directo"].filter(Boolean).join(" · ")}</p>
+              <BaggageLine slice={slice} travelerCount={offer.passengers.length} />
             </div>;
           })}
           <p className="mt-2 text-sm text-slate-600">{offer.payment_requirements?.requires_instant_payment === false ? "Aceita pré-reserva" : "Condições confirmadas na selecção"}</p>
