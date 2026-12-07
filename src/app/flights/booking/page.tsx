@@ -69,6 +69,7 @@ function BookingForm() {
         body: JSON.stringify({
           offerId, amount: quote.amount, currency: quote.currency, travelers,
           contactEmail: travelers[0].email, contactPhone: travelers[0].phone,
+          paymentMethod: form.get("paymentMethod"),
         }),
       });
       const payload = await response.json();
@@ -120,7 +121,20 @@ function BookingForm() {
                 );
               })}
               <p className="text-sm text-slate-600">Ao confirmar, os dados dos viajantes são enviados à Duffel e à companhia aérea para solicitar a pré-reserva. O primeiro viajante será o contacto da reserva.</p>
-              <button disabled={loading} className="rounded-lg bg-blue-700 p-3 font-semibold text-white disabled:opacity-60">{loading ? "A confirmar…" : "Confirmar pré-reserva sem pagamento"}</button>
+              <fieldset className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
+                <legend className="px-1 font-semibold">Método de pagamento</legend>
+                <label className="flex min-h-24 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 p-3 has-[:checked]:border-blue-700 has-[:checked]:bg-blue-50">
+                  <input type="radio" name="paymentMethod" value="VIAJA_JA_PAY_LATER" defaultChecked />
+                  <img src="/payments/viaja-ja-pague-depois.png" alt="Viaja Já, Pague Já, Depois" className="h-14 w-28 object-contain" />
+                  <span className="text-sm"><strong className="block">Viaja Já, Pague Já, Depois</strong><small className="text-slate-600">A nossa equipa acompanha a reserva.</small></span>
+                </label>
+                <label className="flex min-h-24 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 p-3 has-[:checked]:border-blue-700 has-[:checked]:bg-blue-50">
+                  <input type="radio" name="paymentMethod" value="MULTICAIXA_EXPRESS" />
+                  <img src="/payments/multicaixa-express.jpg" alt="Multicaixa Express" className="h-14 w-24 rounded-md bg-[#13324f] object-contain p-1" />
+                  <span className="text-sm"><strong className="block">Multicaixa Express</strong><small className="text-slate-600">Receba a referência de pagamento.</small></span>
+                </label>
+              </fieldset>
+              <button disabled={loading} className="rounded-lg bg-blue-700 p-3 font-semibold text-white disabled:opacity-60">{loading ? "A confirmar…" : "Confirmar pré-reserva"}</button>
             </form>
           ) : <p className="text-sm text-slate-700">{quote.requiresDocuments ? "Esta tarifa exige dados de documento. Escolha outra opção para pré-reservar online." : "Esta tarifa exige pagamento imediato. Escolha uma opção que permita pré-reserva."}</p>}
         </>}

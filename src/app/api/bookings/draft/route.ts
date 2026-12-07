@@ -27,6 +27,7 @@ const input = z.object({
   contactPhone: phone,
   amount: z.string().regex(/^\d+(\.\d+)?$/).max(24),
   currency: z.string().regex(/^[A-Z]{3}$/),
+  paymentMethod: z.enum(["VIAJA_JA_PAY_LATER", "MULTICAIXA_EXPRESS"]),
   travelers: z.array(traveler).min(1).max(9),
 });
 
@@ -171,9 +172,13 @@ export async function POST(request: Request) {
         status: "PENDING_PAYMENT",
         expiresAt: deadline ? new Date(deadline) : null,
       } }),
+      db.payment.create({ data: {
+        bookingId: booking.id, provider: data.paymentMethod, amount: new Prisma.Decimal(offer.total_amount), currency: offer.total_currency,
+        idempotencyKey: `payment-method:${booking.id}`,
+      } }),
       db.auditLog.create({ data: {
         userId: customer.userId, action: "BOOKING_HOLD_CREATED", entity: "Booking", entityId: booking.id,
-        metadata: { providerOrderRef: order.id, testMode: order.live_mode === false },
+        metadata: { providerOrderRef: order.id, paymentMethod: data.paymentMethod },
       } }),
     ]);
     return jsonOk({ id: booking.id, reference, status: "PENDING_PAYMENT" }, 201);
