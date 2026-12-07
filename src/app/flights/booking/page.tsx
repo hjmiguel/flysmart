@@ -100,7 +100,6 @@ function BookingForm() {
           <div className="my-5 rounded-lg bg-slate-100 p-4">
             <p className="font-semibold">Total da oferta · {quote.amount} {quote.currency}</p>
             <p className="mt-1 text-sm text-slate-600">Oferta válida até {new Date(quote.expiresAt).toLocaleString("pt-PT")}.</p>
-            {quote.testMode && <p className="mt-2 text-sm font-semibold text-amber-800">Ambiente de teste. Use apenas dados fictícios.</p>}
           </div>
           {quote.canHold ? (
             <form onSubmit={submit} className="grid gap-5">

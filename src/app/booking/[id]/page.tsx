@@ -83,7 +83,6 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
       <section className="mx-auto max-w-2xl rounded-2xl bg-white p-7 shadow-sm">
         <Link href="/flights" className="text-sm font-medium text-blue-700">← Nova pesquisa</Link>
         <h1 className="mt-5 text-3xl font-bold">Reserva {booking.reference}</h1>
-        {order?.live_mode === false && <p className="mt-2 text-sm font-semibold text-amber-800">Reserva de teste da Duffel</p>}
         <dl className="mt-6 grid gap-4 rounded-xl bg-slate-50 p-5 sm:grid-cols-2">
           <div><dt className="text-sm text-slate-500">Estado</dt><dd className="font-semibold">{label}</dd></div>
           <div><dt className="text-sm text-slate-500">Total</dt><dd>{order?.total_amount ?? booking.offer.totalAmount.toString()} {order?.total_currency ?? booking.offer.currency}</dd></div>
@@ -93,30 +92,43 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
         </dl>
         <TripDetails slices={trip} confirmed={confirmedTrip.success} locator={order?.booking_reference} tickets={tickets} />
         {booking.status === "DRAFT" && <p className="mt-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">A FlySmart ainda não confirmou a pré-reserva. Guarde esta referência e contacte o apoio antes de tentar reservar novamente.</p>}
-        {sandbox && <section className="mt-6 space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800">
-          <h2 className="font-semibold">Multicaixa de teste</h2>
-          <p>Ambiente de teste. Use o simulador da ProxyPay.</p>
+        {booking.status === "PENDING_PAYMENT" && !expired && !order?.cancelled_at && !tickets.length && <section className="mt-6 space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-800">
+          <h2 className="text-lg font-bold">Método de pagamento</h2>
+          <p className="text-slate-600">Seleccione como pretende concluir a sua reserva.</p>
+          <form method="post" action="/api/payments/method" className="grid gap-3 sm:grid-cols-2">
+            <input type="hidden" name="bookingId" value={booking.id} />
+            <button name="method" value="VIAJA_JA_PAY_LATER" className="flex min-h-24 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-blue-600">
+              <img src="/payments/viaja-ja-pague-depois.png" alt="Viaja Já, Pague Já, Depois" className="h-14 w-28 object-contain" />
+              <span><strong className="block">Viaja Já, Pague Já, Depois</strong><small className="mt-1 block text-slate-600">Receba acompanhamento da nossa equipa.</small></span>
+            </button>
+            <button name="method" value="MULTICAIXA_EXPRESS" className="flex min-h-24 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-blue-600">
+              <img src="/payments/multicaixa-express.jpg" alt="Multicaixa Express" className="h-14 w-24 rounded-md bg-[#13324f] object-contain p-1" />
+              <span><strong className="block">Multicaixa Express</strong><small className="mt-1 block text-slate-600">Receba a referência de pagamento.</small></span>
+            </button>
+          </form>
+        </section>}
+        {sandbox && <section className="mt-6 space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+          <h2 className="font-semibold">Referência Multicaixa</h2>
           {feedbackText && <p role="alert">{feedbackText}</p>}
           {checkoutAvailable && payment?.status !== "PAID" && (referenceReady && payment?.providerRef ? (
             <dl className="grid gap-2 sm:grid-cols-2">
               <div><dt>Entidade</dt><dd className="font-semibold">{sandbox.entity}</dd></div>
               <div><dt>Referência</dt><dd className="font-semibold">{payment.providerRef}</dd></div>
-              <div><dt>Montante de teste</dt><dd className="font-semibold">{payment.amount.toFixed(2)} Kz</dd></div>
+              <div><dt>Montante</dt><dd className="font-semibold">{payment.amount.toFixed(2)} Kz</dd></div>
               <div><dt>Válida até</dt><dd>{referenceExpiry.toLocaleString("pt-PT", { timeZone: "Africa/Luanda" })}</dd></div>
             </dl>
           ) : (
             <form method="post" action="/api/payments/proxypay">
               <input type="hidden" name="bookingId" value={booking.id} />
-              <button name="action" value="reference" className="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Gerar referência de teste</button>
+              <button name="action" value="reference" className="rounded-lg bg-blue-700 px-4 py-2 font-semibold text-white">Gerar referência</button>
             </form>
           ))}
-          {payment?.status === "PAID" && <p>Pagamento de teste registado na ProxyPay.</p>}
+          {payment?.status === "PAID" && <p>Pagamento registado.</p>}
           {booking.status !== "ISSUED" && <form method="post" action="/api/payments/proxypay">
             <input type="hidden" name="bookingId" value={booking.id} />
             <button name="action" value="refresh" className="font-semibold text-blue-700">Actualizar estado</button>
           </form>}
         </section>}
-        {!sandbox && booking.status === "PENDING_PAYMENT" && !expired && !order?.cancelled_at && !tickets.length && <p className="mt-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">A pré-reserva não inclui pagamento. O pagamento online ainda não está disponível. O preço pode mudar até à emissão.</p>}
       </section>
     </main>
   );
