@@ -134,7 +134,7 @@ function BookingForm() {
                   <span className="text-sm"><strong className="block">Multicaixa Express</strong><small className="text-slate-600">Receba a referência de pagamento.</small></span>
                 </label>
               </fieldset>
-              <button disabled={loading} className="rounded-lg bg-blue-700 p-3 font-semibold text-white disabled:opacity-60">{loading ? "A confirmar…" : "Confirmar pré-reserva"}</button>
+              <button disabled={loading} className="rounded-lg bg-blue-700 p-3 font-semibold text-white disabled:opacity-60">{loading ? "A processar…" : "Processar reserva"}</button>
             </form>
           ) : <p className="text-sm text-slate-700">{quote.requiresDocuments ? "Esta tarifa exige dados de documento. Escolha outra opção para pré-reservar online." : "Esta tarifa exige pagamento imediato. Escolha uma opção que permita pré-reserva."}</p>}
         </>}

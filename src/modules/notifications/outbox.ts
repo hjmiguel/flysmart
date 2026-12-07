@@ -7,9 +7,10 @@ export async function queueWelcomeMessages(input: { email: string; phone?: strin
   await db.outboxMessage.createMany({ data: messages });
 }
 
-export async function queueBookingMessage(input: { email: string; phone: string; reference: string }) {
+export async function queueBookingMessage(input: { email: string; phone: string; reference: string; paymentMethod?: string }) {
+  const paymentMethod = input.paymentMethod === "MULTICAIXA_EXPRESS" ? "Multicaixa Express" : "Viaja Já, Pague Já, Depois";
   await db.outboxMessage.createMany({ data: [
-    { channel: "EMAIL", recipient: input.email, template: "booking_created", payload: { reference: input.reference } },
-    { channel: "WHATSAPP", recipient: input.phone, template: "booking_created", payload: { reference: input.reference } },
+    { channel: "EMAIL", recipient: input.email, template: "booking_created", payload: { reference: input.reference, paymentMethod } },
+    { channel: "WHATSAPP", recipient: input.phone, template: "booking_created", payload: { reference: input.reference, paymentMethod } },
   ] });
 }

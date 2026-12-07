@@ -7,6 +7,7 @@ import { jsonError, jsonOk } from "@/lib/http";
 import { getSession, sessionCookieName } from "@/modules/auth/service";
 import { createHold, DuffelError, getOffer, type OrderPassenger } from "@/modules/flights/duffel";
 import { ageMatchesSearch } from "@/modules/bookings/validation.mjs";
+import { queueBookingMessage } from "@/modules/notifications/outbox";
 
 const offerId = z.string().regex(/^off_[a-zA-Z0-9]+$/).max(120);
 const phone = z.string().trim().regex(/^\+[1-9]\d{6,14}$/);
@@ -181,6 +182,12 @@ export async function POST(request: Request) {
         metadata: { providerOrderRef: order.id, paymentMethod: data.paymentMethod },
       } }),
     ]);
+    await queueBookingMessage({
+      email: booking.contactEmail,
+      phone: booking.contactPhone,
+      reference: booking.reference,
+      paymentMethod: data.paymentMethod,
+    }).catch((error) => console.error("booking-notification", error instanceof Error ? error.name : "unknown"));
     return jsonOk({ id: booking.id, reference, status: "PENDING_PAYMENT" }, 201);
   } catch (error) {
     if (error instanceof DuffelError && [400, 401, 403, 404, 410, 422, 429].includes(error.status)) {
