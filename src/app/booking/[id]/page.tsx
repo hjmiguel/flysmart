@@ -56,6 +56,8 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
     select: { id: true },
   });
   const referenceExpiry = referenceDeadline(booking.expiresAt);
+  const selectedPayment = booking.payments.find((item) => ["VIAJA_JA_PAY_LATER", "MULTICAIXA_EXPRESS"].includes(item.provider));
+  const selectedPaymentLabel = selectedPayment?.provider === "MULTICAIXA_EXPRESS" ? "Multicaixa Express" : "Viaja Já, Pague Já, Depois";
   const checkoutAvailable = sandbox && booking.status === "PENDING_PAYMENT" && !expired && !order?.cancelled_at
     && order?.payment_status?.awaiting_payment && referenceExpiry;
   const { payment: feedback } = await searchParams;
@@ -86,28 +88,18 @@ async function BookingDetail({ params, searchParams }: BookingPageProps) {
         <dl className="mt-6 grid gap-4 rounded-xl bg-slate-50 p-5 sm:grid-cols-2">
           <div><dt className="text-sm text-slate-500">Estado</dt><dd className="font-semibold">{label}</dd></div>
           <div><dt className="text-sm text-slate-500">Total</dt><dd>{order?.total_amount ?? booking.offer.totalAmount.toString()} {order?.total_currency ?? booking.offer.currency}</dd></div>
+          {selectedPayment && <div><dt className="text-sm text-slate-500">Pagamento</dt><dd className="font-semibold">{selectedPaymentLabel}</dd></div>}
           {booking.providerOrderRef && deadline && <div><dt className="text-sm text-slate-500">Prazo de pagamento</dt><dd>{new Date(deadline).toLocaleString("pt-PT", { timeZone: "Africa/Luanda", timeZoneName: "short" })}</dd></div>}
           <div><dt className="text-sm text-slate-500">Contacto</dt><dd>{booking.contactEmail}</dd><dd>{booking.contactPhone}</dd></div>
           <div><dt className="text-sm text-slate-500">Viajantes</dt>{booking.travelers.map((traveler) => <dd key={traveler.id}>{traveler.firstName} {traveler.lastName}</dd>)}</div>
         </dl>
         <TripDetails slices={trip} confirmed={confirmedTrip.success} locator={order?.booking_reference} tickets={tickets} />
         {booking.status === "DRAFT" && <p className="mt-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">A FlySmart ainda não confirmou a pré-reserva. Guarde esta referência e contacte o apoio antes de tentar reservar novamente.</p>}
-        {booking.status === "PENDING_PAYMENT" && !expired && !order?.cancelled_at && !tickets.length && <section className="mt-6 space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-800">
-          <h2 className="text-lg font-bold">Método de pagamento</h2>
-          <p className="text-slate-600">Seleccione como pretende concluir a sua reserva.</p>
-          <form method="post" action="/api/payments/method" className="grid gap-3 sm:grid-cols-2">
-            <input type="hidden" name="bookingId" value={booking.id} />
-            <button name="method" value="VIAJA_JA_PAY_LATER" className="flex min-h-24 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-blue-600">
-              <img src="/payments/viaja-ja-pague-depois.png" alt="Viaja Já, Pague Já, Depois" className="h-14 w-28 object-contain" />
-              <span><strong className="block">Viaja Já, Pague Já, Depois</strong><small className="mt-1 block text-slate-600">Receba acompanhamento da nossa equipa.</small></span>
-            </button>
-            <button name="method" value="MULTICAIXA_EXPRESS" className="flex min-h-24 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-blue-600">
-              <img src="/payments/multicaixa-express.jpg" alt="Multicaixa Express" className="h-14 w-24 rounded-md bg-[#13324f] object-contain p-1" />
-              <span><strong className="block">Multicaixa Express</strong><small className="mt-1 block text-slate-600">Receba a referência de pagamento.</small></span>
-            </button>
-          </form>
+        {booking.status === "PENDING_PAYMENT" && selectedPayment?.provider === "VIAJA_JA_PAY_LATER" && <section className="mt-6 rounded-xl border border-blue-200 bg-blue-50 p-5 text-sm text-blue-950">
+          <h2 className="font-bold">Pedido Viaja Já, Pague Já, Depois em análise</h2>
+          <p className="mt-2">Recebemos o seu pedido. A nossa equipa entrará em contacto por WhatsApp e e-mail; a emissão só avança após aprovação e revalidação da tarifa.</p>
         </section>}
-        {sandbox && <section className="mt-6 space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+        {selectedPayment?.provider === "MULTICAIXA_EXPRESS" && sandbox && <section className="mt-6 space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
           <h2 className="font-semibold">Referência Multicaixa</h2>
           {feedbackText && <p role="alert">{feedbackText}</p>}
           {checkoutAvailable && payment?.status !== "PAID" && (referenceReady && payment?.providerRef ? (
